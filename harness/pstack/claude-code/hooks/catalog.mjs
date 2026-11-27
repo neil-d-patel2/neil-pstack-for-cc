@@ -114,14 +114,17 @@ function skillsNamedIn(text, catalog) {
   return named;
 }
 
+const PRINCIPLE = "principle-";
+
 export function loadCatalog(skillsDir) {
   const skills = readdirSync(skillsDir).filter((d) => existsSync(join(skillsDir, d, "SKILL.md")));
   const pm = join(skillsDir, "poteto-mode");
   const principles = {};
-  for (const f of readdirSync(join(pm, "principles"))) {
-    if (!f.endsWith(".md")) continue;
-    const heading = readFileSync(join(pm, "principles", f), "utf8").match(/^# (.+)$/m);
-    principles[f.slice(0, -3)] = heading ? heading[1].trim() : f.slice(0, -3);
+  for (const dir of skills) {
+    if (!dir.startsWith(PRINCIPLE)) continue;
+    const slug = dir.slice(PRINCIPLE.length);
+    const heading = readFileSync(join(skillsDir, dir, "SKILL.md"), "utf8").match(/^# (.+)$/m);
+    principles[slug] = heading ? heading[1].trim() : slug;
   }
   const names = skills.map(escape).join("|");
   const catalog = {
@@ -254,14 +257,17 @@ export const family = (model) => {
 };
 
 const LIVE_TREE = /\.claude[\\/]skills[\\/]/;
-const DOC_PATH = /(?:([\w-]+)[\\/]SKILL\.md|principles[\\/]([\w-]+)\.md|playbooks[\\/]([\w-]+)\.md)/g;
+const DOC_PATH = /(?:([\w-]+)[\\/]SKILL\.md|playbooks[\\/]([\w-]+)\.md)/g;
+
+/** The doc a skill directory holds: a `principle-<slug>` directory holds that principle. @returns {DocId | null} */
+const dirDoc = (dir, catalog) => {
+  if (!catalog.skills.includes(dir)) return null;
+  const slug = dir.startsWith(PRINCIPLE) ? dir.slice(PRINCIPLE.length) : null;
+  return slug !== null && slug in catalog.principles ? `principle:${slug}` : `skill:${dir}`;
+};
 
 /** @returns {DocId | null} */
-const docOf = (m, catalog) => {
-  if (m[1]) return catalog.skills.includes(m[1]) ? `skill:${m[1]}` : null;
-  if (m[2]) return m[2] in catalog.principles ? `principle:${m[2]}` : null;
-  return m[3] in catalog.playbooks ? `playbook:${m[3]}` : null;
-};
+const docOf = (m, catalog) => (m[1] ? dirDoc(m[1], catalog) : m[2] in catalog.playbooks ? `playbook:${m[2]}` : null);
 
 /**
  * The catalog documents an action read, with whether each came from the installed tree. A Read counts by its path,
@@ -270,7 +276,10 @@ const docOf = (m, catalog) => {
  * @param {Action} action @returns {{ doc: DocId, live: boolean }[]}
  */
 export function docsIn(action, catalog) {
-  if (action.kind === "skill") return catalog.skills.includes(action.name) ? [{ doc: `skill:${action.name}`, live: true }] : [];
+  if (action.kind === "skill") {
+    const doc = dirDoc(action.name, catalog);
+    return doc ? [{ doc, live: true }] : [];
+  }
   if (action.kind === "read") {
     const path = action.file.path;
     const doc = [...path.matchAll(DOC_PATH)].filter((m) => m.index + m[0].length === path.length).map((m) => docOf(m, catalog))[0];
@@ -326,20 +335,22 @@ function readerUnits(command) {
 const word = (name) => new RegExp(`(?<![\\w-])${name.replace(/-/g, "\\-")}(?![\\w-])`);
 
 /**
- * The docs one reading statement reads: a catalog path it names; in a principles directory, each principle slug it
- * names as a word, or every principle through a glob; in a skill's directory, that skill's `SKILL.md`.
+ * The docs one reading statement reads: a catalog path it names; when it reads a `principle-*` directory's `SKILL.md`,
+ * each principle slug it names as a word, or every principle through a `principle-*` glob; in a skill's directory, that
+ * skill's `SKILL.md`.
  * @returns {DocId[]}
  */
 function unitDocs({ text, cwd }, catalog) {
   const named = [...text.matchAll(DOC_PATH)].flatMap((m) => docOf(m, catalog) ?? []);
-  const where = `${text} ${cwd}`;
-  const principles = /principles/.test(where)
-    ? /principles[\\/]?\*|(^|\s)["']?\*(\.md)?\b/.test(where)
-      ? Object.keys(catalog.principles)
-      : Object.keys(catalog.principles).filter((slug) => word(slug).test(text))
-    : [];
-  const skill = /(^|[\s"'\\/])SKILL\.md\b/.test(text) ? catalog.skills.find((s) => s === cwd.split(/[\\/]/).filter(Boolean).pop()) : undefined;
-  return [...named, ...principles.map((slug) => `principle:${slug}`), ...(skill ? [`skill:${skill}`] : [])];
+  const readsSkill = /(^|[\s"'\\/])SKILL\.md\b/.test(text);
+  const principles =
+    readsSkill && /principle-/.test(text)
+      ? /principle-\*/.test(text)
+        ? Object.keys(catalog.principles)
+        : Object.keys(catalog.principles).filter((slug) => word(slug).test(text))
+      : [];
+  const here = readsSkill ? dirDoc(cwd.split(/[\\/]/).filter(Boolean).pop() ?? "", catalog) : null;
+  return [...named, ...principles.map((slug) => `principle:${slug}`), ...(here ? [here] : [])];
 }
 
 /** The playbooks an action read from the installed tree, each once. */

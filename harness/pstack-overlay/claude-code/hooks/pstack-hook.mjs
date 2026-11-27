@@ -141,7 +141,7 @@ const STEP_AWAY_REMINDER = "- This request reads as work the user reviews after 
 // The rules the scored sessions broke most, in poteto-mode's words where it has them.
 const mostMissed = (skills) => `- Keep each task item's state current, in_progress when you start it and completed when it is done.
 - Write a skipped step's \`skip: <reason>\` on its task item, not only in narration.
-- For a fix or a verification, read \`${skills}/poteto-mode/principles/prove-it-works.md\` in full.
+- For a fix or a verification, read \`${skills}/principle-prove-it-works/SKILL.md\` in full.
 - Every claim carries its evidence or its label in the same sentence. Measured, inferred, or guess.
 - For a bug fix, paste the failing output and then the passing output verbatim.
 - Use no long dash and no mid-sentence colon connector in any visible text.
@@ -151,7 +151,7 @@ const mostMissed = (skills) => `- Keep each task item's state current, in_progre
 const reminder = (skills, entry = null) => `# pstack reminders
 Poteto mode is live in this session. Before the next reply:
 
-- Name each principle that shaped a decision and the choice it changed. Read \`${skills}/poteto-mode/principles/<slug>.md\` in full before citing it.
+- Name each principle that shaped a decision and the choice it changed. Read \`${skills}/principle-<slug>/SKILL.md\` in full before citing it.
 - A trigger that names a skill (the **how** skill, \`/architect\`, \`interrogate\`, \`swarm\`) means read that skill's \`SKILL.md\` in full and carry it out. Skimming it does not satisfy the trigger. Choosing not to run it is a \`skip: <reason>\` line in the step list.
 - Open a task list with TaskCreate (a deferred tool, loaded through ToolSearch) whose first items are the matched playbook's steps, verbatim, each with its state. Where no task tool exists, carry them as a verbatim list in the reply.
 ${entry !== null && STEP_AWAY.test(entry) ? STEP_AWAY_REMINDER : ""}
@@ -179,7 +179,7 @@ Orchestrate store root: \`~/.claude/orchestrate/\`. A program keeps its store at
 
 ## Resolving pstack skills
 
-Most pstack skills are user-invoked, so the Skill tool refuses them. When a pstack skill or playbook names another (the **how** skill, \`/architect\`, \`control-ui\`), Read \`<skills>/<name>/SKILL.md\` in full and carry out its steps. A trigger that names a skill is an instruction to run it, not a pointer to skim. \`principle-<slug>\` is the file \`<skills>/poteto-mode/principles/<slug>.md\`. Relative paths inside a skill resolve against its own directory. Subagents get this same context.
+Most pstack skills are user-invoked, so the Skill tool refuses them. When a pstack skill or playbook names another (the **how** skill, \`/architect\`, \`control-ui\`), Read \`<skills>/<name>/SKILL.md\` in full and carry out its steps. A trigger that names a skill is an instruction to run it, not a pointer to skim. \`principle-<slug>\` is the file \`<skills>/principle-<slug>/SKILL.md\`. Relative paths inside a skill resolve against its own directory. Subagents get this same context.
 
 ## Tool mapping
 

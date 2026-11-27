@@ -69,7 +69,7 @@ export const STOP_RULES = [
     find: (s, v, c) =>
       [...new Set(v.reply.split(/\r?\n/).filter((l) => !copied(l, c)).flatMap((l) => citedPrinciples(l, c)))]
         .filter((slug) => !isRead(s, `principle:${slug}`))
-        .map((slug) => ({ target: slug, message: `You cited ${c.principles[slug]} without reading principles/${slug}.md in full. Read it or drop the citation.` })),
+        .map((slug) => ({ target: slug, message: `You cited ${c.principles[slug]} without reading principle-${slug}/SKILL.md in full. Read it or drop the citation.` })),
   },
   {
     key: "long-dash",
@@ -105,7 +105,7 @@ export const STOP_RULES = [
         ? [
             {
               target: "span",
-              message: "You changed files this session without reading any principle in full. Read the principle files that shaped the change (principles/<slug>.md) and name each one in your reply.",
+              message: "You changed files this session without reading any principle in full. Read the principle files that shaped the change (principle-<slug>/SKILL.md) and name each one in your reply.",
             },
           ]
         : [],

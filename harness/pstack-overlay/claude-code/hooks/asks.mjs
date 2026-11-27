@@ -187,7 +187,7 @@ export const isRead = (span, doc) => span.reads.has(doc) || (doc.startsWith("ski
 
 /** A doc an ask names, or several of which any one answers it. @typedef {DocId | DocId[]} DocAsk */
 
-const DOC_PATHS = { skill: (name) => `${name}/SKILL.md`, playbook: (name) => `poteto-mode/playbooks/${name}.md`, principle: (name) => `principles/${name}.md` };
+const DOC_PATHS = { skill: (name) => `${name}/SKILL.md`, playbook: (name) => `poteto-mode/playbooks/${name}.md`, principle: (name) => `principle-${name}/SKILL.md` };
 
 /** @param {DocAsk} d */
 export const docPath = (d) =>
