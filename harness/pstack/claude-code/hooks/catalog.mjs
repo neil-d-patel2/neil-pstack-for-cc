@@ -143,7 +143,8 @@ export function loadCatalog(skillsDir, installed = skillsDir) {
     const heading = readFileSync(join(skillsDir, dir, "SKILL.md"), "utf8").match(/^# (.+)$/m);
     principles[slug] = heading ? heading[1].trim() : slug;
   }
-  const names = skills.map(escape).join("|");
+  // A principle is cited, not run, so a step that names one owes no skill read.
+  const names = skills.filter((d) => !d.startsWith(PRINCIPLE)).map(escape).join("|");
   const catalog = {
     dir: skillsDir,
     live: installedTree(installed),
@@ -361,14 +362,13 @@ const word = (name) => new RegExp(`(?<![\\w-])${name.replace(/-/g, "\\-")}(?![\\
  */
 function unitDocs({ text, cwd }, catalog) {
   const named = [...text.matchAll(DOC_PATH)].flatMap((m) => docOf(m, catalog) ?? []);
-  const readsSkill = /(^|[\s"'\\/])SKILL\.md\b/.test(text);
   const principles =
-    readsSkill && /principle-/.test(text)
+    /principle-\S*SKILL\.md\b/.test(text)
       ? /principle-\*/.test(text)
         ? Object.keys(catalog.principles)
         : Object.keys(catalog.principles).filter((slug) => word(slug).test(text))
       : [];
-  const here = readsSkill ? dirDoc(cwd.split(/[\\/]/).filter(Boolean).pop() ?? "", catalog) : null;
+  const here = /(^|[\s"'])(\.[\\/])?SKILL\.md\b/.test(text) ? dirDoc(cwd.split(/[\\/]/).filter(Boolean).pop() ?? "", catalog) : null;
   return [...named, ...principles.map((slug) => `principle:${slug}`), ...(here ? [here] : [])];
 }
 
