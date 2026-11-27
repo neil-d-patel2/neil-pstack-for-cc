@@ -116,7 +116,24 @@ function skillsNamedIn(text, catalog) {
 
 const PRINCIPLE = "principle-";
 
-export function loadCatalog(skillsDir) {
+/**
+ * A path or command that names the installed skills root, written from its last `.claude` segment on so that `~`,
+ * `$HOME` and an absolute home all match, or whole when it sits outside `.claude`.
+ */
+const installedTree = (root) => {
+  const parts = root.split(/[\\/]+/).filter(Boolean);
+  const from = parts.lastIndexOf(".claude");
+  return new RegExp(`${parts.slice(Math.max(from, 0)).map(escape).join("[\\\\/]")}[\\\\/]`);
+};
+
+/**
+ * Cursor's default slugs as Agent `model` aliases: `claude-opus-5-5-xhigh-fast` is opus, and a slug from another vendor
+ * runs on the parent model.
+ */
+const agentModel = (slug) => (OMIT_MODEL.has(slug) ? slug : (family(slug) ?? "inherit-parent"));
+
+/** @param {string} skillsDir the skills the catalog reads @param {string} installed the skills root a live read names */
+export function loadCatalog(skillsDir, installed = skillsDir) {
   const skills = readdirSync(skillsDir).filter((d) => existsSync(join(skillsDir, d, "SKILL.md")));
   const pm = join(skillsDir, "poteto-mode");
   const principles = {};
@@ -129,6 +146,7 @@ export function loadCatalog(skillsDir) {
   const names = skills.map(escape).join("|");
   const catalog = {
     dir: skillsDir,
+    live: installedTree(installed),
     skills,
     principles,
     playbooks: {},
@@ -156,12 +174,12 @@ export function loadCatalog(skillsDir) {
       const first = norm(sentencesOf(m[2])[0]);
       steps.push({ n: Number(m[1]), line, sentence: first, head: first.slice(0, STEP_HEAD_CHARS), words: [...new Set(first.split(" ").filter((w) => w.length >= 4))], ...needsIn(m[2], catalog) });
     }
-    const role = text.match(/configured ([\w-]+) model \(default `(\w+)`\)/);
+    const role = text.match(/configured ([\w-]+) model \(default `([\w.-]+)`\)/);
     catalog.playbooks[f.slice(0, -3)] = {
       title: text.match(/^#+ (.+)$/m)?.[1].trim() ?? f.slice(0, -3),
       steps,
       text: norm(text),
-      role: role ? { name: role[1], fallback: role[2] } : null,
+      role: role ? { name: role[1], fallback: agentModel(role[2]) } : null,
     };
   }
   for (const doc of PROSE_ROUTED) {
@@ -184,19 +202,21 @@ export const stepNeeds = (step) => [
   ...step.generic.flatMap((g) => (g.conditional || step.handed[g.name] ? [] : [{ name: g.name, skills: g.oneOf }])),
 ];
 
-const SHIPPED_MODELS = fileURLToPath(new URL("../pstack-models.md", import.meta.url));
+const SHIPPED_MODELS = fileURLToPath(new URL("./pstack-models.default.md", import.meta.url));
 
-export function modelsFile(...defaults) {
-  const path = [process.env.PSTACK_MODELS_FILE, join(homedir(), ".claude", "pstack-models.md"), ...defaults, SHIPPED_MODELS].find((p) => p && existsSync(p));
-  return { path, text: readFileSync(path, "utf8") };
+export function modelsFile() {
+  const path = [process.env.PSTACK_MODELS_FILE, join(homedir(), ".claude", "rules", "pstack-models.md"), join(homedir(), ".claude", "pstack-models.md"), SHIPPED_MODELS].find(
+    (p) => p && existsSync(p),
+  );
+  return path ? { path, text: readFileSync(path, "utf8") } : { path: SHIPPED_MODELS, text: "" };
 }
 
-/** @returns {{ label: string, roles: string[], values: string[], line: number }[]} */
+/** Each role line, with its values' models; a value `<model> <effort>` drops its trailing effort. @returns {{ label: string, roles: string[], values: string[], line: number }[]} */
 export function roleLines(text) {
   return text.split(/\r?\n/).flatMap((l, i) => {
     const m = l.match(/^([^#:][^:]*):\s*(.+)$/);
     const split = (s) => s.split(",").map((v) => v.trim());
-    return m ? [{ label: m[1].trim(), roles: split(m[1]), values: split(m[2]), line: i + 1 }] : [];
+    return m ? [{ label: m[1].trim(), roles: split(m[1]), values: split(m[2]).map((v) => v.split(/\s+/)[0]), line: i + 1 }] : [];
   });
 }
 
@@ -256,7 +276,6 @@ export const family = (model) => {
   return m ? (m[1] ?? m[2]) : null;
 };
 
-const LIVE_TREE = /\.claude[\\/]skills[\\/]/;
 const DOC_PATH = /(?:([\w-]+)[\\/]SKILL\.md|playbooks[\\/]([\w-]+)\.md)/g;
 
 /** The doc a skill directory holds: a `principle-<slug>` directory holds that principle. @returns {DocId | null} */
@@ -283,10 +302,10 @@ export function docsIn(action, catalog) {
   if (action.kind === "read") {
     const path = action.file.path;
     const doc = [...path.matchAll(DOC_PATH)].filter((m) => m.index + m[0].length === path.length).map((m) => docOf(m, catalog))[0];
-    return doc ? [{ doc, live: LIVE_TREE.test(path) }] : [];
+    return doc ? [{ doc, live: catalog.live.test(path) }] : [];
   }
   if (action.kind !== "shell") return [];
-  const live = LIVE_TREE.test(action.command);
+  const live = catalog.live.test(action.command);
   return [...new Set(readerUnits(action.command).flatMap((unit) => unitDocs(unit, catalog)))].map((doc) => ({ doc, live }));
 }
 

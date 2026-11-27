@@ -354,14 +354,14 @@ const log = (file, line) => {
 
 /** @returns {Deps} */
 export function liveDeps() {
-  const skills = join(homedir(), ".claude", "skills").replaceAll("\\", "/");
+  const skills = join(process.env.CLAUDE_PLUGIN_ROOT || join(here, ".."), "skills").replaceAll("\\", "/");
   const gateMode = process.env.PSTACK_GATE;
   let catalog;
   const parse = cachedParse(TRACE_CACHE);
   return {
     skills,
-    models: () => modelsFile(join(skills, "poteto-mode", "pstack-models.md")),
-    catalog: () => (catalog ??= loadCatalog(join(here, "..", ".."))),
+    models: () => modelsFile(),
+    catalog: () => (catalog ??= loadCatalog(join(here, "..", "skills"), skills)),
     // The first UserPromptSubmit of a session fires before its transcript exists.
     raw: (path) => (existsSync(path) ? readFileSync(path, "utf8") : ""),
     trace: (path, options) => readClaudeTrace(path, { ...options, parse }),
