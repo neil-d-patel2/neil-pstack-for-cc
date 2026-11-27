@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,11 +42,28 @@ const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "u
 
 const notNodeModules = (src) => !src.split(/[\\/]/).includes("node_modules");
 
+const vanished = (e) => e.code === "ENOENT";
+
+/** Copies `src` to `dest`, skipping a file that disappears mid-copy, such as a lock git's background maintenance drops. */
+function copyTree(src, dest) {
+  mkdirSync(dest, { recursive: true });
+  for (const e of readdirSync(src, { withFileTypes: true })) {
+    if (e.name === "node_modules") continue;
+    const [from, to] = [join(src, e.name), join(dest, e.name)];
+    try {
+      if (e.isDirectory()) copyTree(from, to);
+      else if (e.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+      else copyFileSync(from, to);
+    } catch (err) {
+      if (!vanished(err)) throw err;
+    }
+  }
+}
+
 /** Copies a workspace, `.git` included and `node_modules` left out, to `dest`. */
 export function snapshot(ws, dest) {
   rmSync(dest, { recursive: true, force: true });
-  mkdirSync(dirname(dest), { recursive: true });
-  cpSync(ws, dest, { recursive: true, filter: notNodeModules });
+  copyTree(ws, dest);
 }
 
 /** Every file under `dir` outside `.git` and `node_modules`, as sorted slash paths relative to it. */

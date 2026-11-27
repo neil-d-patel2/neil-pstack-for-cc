@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAIMS, score, wilson } from "./score.mjs";
+import { CLAIMS, newcombe, score, wilson } from "./score.mjs";
 
 const obs = (arm, behavior, verdicts) => verdicts.map((verdict, i) => ({ arm, run: `${arm}.${i}`, behavior, unit: `t${i}`, verdict, source: "J1+J2" }));
 const passes = (arm, behavior, pass, n) => obs(arm, behavior, Array.from({ length: n }, (_, i) => (i < pass ? "pass" : "fail")));
@@ -137,63 +137,99 @@ test("a comparison whose gate was not scored is INCONCLUSIVE", () => {
   assert.equal(r.comparisons[0].outcome, "INCONCLUSIVE");
 });
 
-/** One behavior graded pass/n on each arm, with both controls far below. */
-const claimRun = (b, e, a, over = {}) =>
+const HU = { id: "V1-claude", treatments: ["U", "H"], control: "N" };
+
+/** One behavior graded pass/n on H and U, with the control far below. */
+const claimRun = (h, u, over = {}) =>
   score(
-    base(
-      [
-        ...passes("B", "B7-cite-read", ...b),
-        ...passes("E", "B7-cite-read", ...e),
-        ...passes("A", "B7-cite-read", ...a),
-        ...passes("N", "B7-cite-read", 0, 4),
-        ...passes("C", "B7-cite-read", 0, 4),
-      ],
-      { controls: [CURSOR, CLAUDE], comparisons: [], claims: CLAIMS, ...over },
-    ),
+    base([...passes("H", "B7-cite-read", ...h), ...passes("U", "B7-cite-read", ...u), ...passes("N", "B7-cite-read", 0, 4)], {
+      controls: [HU],
+      comparisons: [],
+      claims: CLAIMS,
+      ...over,
+    }),
   ).claims;
 
 const resolutions = (claims) => claims.map((c) => [c.id, c.diff, c.resolution]);
 
-test("claim 1 resolves on B minus E, counting a float-prone +0.10 and -0.10 as their band", () => {
-  assert.deepEqual(resolutions(claimRun([3, 5], [1, 2], [1, 1]))[0], ["claim-1", 0.1, "better than the leading Claude Code port"]);
-  assert.deepEqual(resolutions(claimRun([7, 10], [4, 5], [1, 1]))[0], ["claim-1", -0.1, "a tie with the leading Claude Code port"]);
-  assert.deepEqual(resolutions(claimRun([1, 2], [1, 2], [1, 1]))[0], ["claim-1", 0, "a tie with the leading Claude Code port"]);
-  assert.deepEqual(resolutions(claimRun([1, 2], [7, 10], [1, 1]))[0], ["claim-1", -0.2, "a loss to the leading Claude Code port"]);
+test("claim 1 resolves on H minus U, counting a float-prone +0.10 and -0.10 as their band", () => {
+  assert.deepEqual(resolutions(claimRun([3, 5], [1, 2]))[0], ["claim-1", 0.1, "better than upstream pstack on Claude Code"]);
+  assert.deepEqual(resolutions(claimRun([7, 10], [4, 5]))[0], ["claim-1", -0.1, "a tie with upstream pstack on Claude Code"]);
+  assert.deepEqual(resolutions(claimRun([1, 2], [1, 2]))[0], ["claim-1", 0, "a tie with upstream pstack on Claude Code"]);
+  assert.deepEqual(resolutions(claimRun([1, 2], [7, 10]))[0], ["claim-1", -0.2, "a loss to upstream pstack on Claude Code"]);
 });
 
-test("claim 2 resolves on B minus A, counting a float-prone -0.05 as on par", () => {
-  assert.deepEqual(resolutions(claimRun([7, 20], [1, 1], [2, 5]))[1], ["claim-2", -0.05, "on par with or better than pstack on Cursor"]);
-  assert.deepEqual(resolutions(claimRun([1, 10], [1, 1], [2, 5]))[1], ["claim-2", -0.3, "not on par with pstack on Cursor"]);
-  assert.deepEqual(claimRun([7, 20], [1, 1], [2, 5])[1], {
+test("claim 2 resolves on H minus U, counting a float-prone -0.05 as on par", () => {
+  assert.deepEqual(resolutions(claimRun([7, 20], [2, 5]))[1], ["claim-2", -0.05, "on par with or better than upstream pstack on Claude Code"]);
+  assert.deepEqual(resolutions(claimRun([1, 10], [2, 5]))[1], ["claim-2", -0.3, "not on par with upstream pstack on Claude Code"]);
+  assert.deepEqual(claimRun([7, 20], [2, 5])[1], {
     id: "claim-2",
-    statement: "on par with or better than pstack on Cursor",
-    treatment: "B",
-    reference: "A",
+    statement: "on par with or better than upstream pstack on Claude Code",
+    treatment: "H",
+    reference: "U",
     diff: -0.05,
     behaviors: 1,
-    gate: "V1-cursor",
-    resolution: "on par with or better than pstack on Cursor",
+    gate: "V1-claude",
+    resolution: "on par with or better than upstream pstack on Claude Code",
     certified: true,
   });
 });
 
 test("a claim is not certified when its gate or a common gate fails", () => {
-  const cursorFails = claimRun([3, 5], [1, 2], [1, 1], { controls: [{ ...CURSOR, control: "A" }, CLAUDE] });
+  const gateFails = claimRun([3, 5], [1, 2], { controls: [{ ...HU, control: "H" }] });
   assert.deepEqual(
-    cursorFails.map((c) => [c.id, c.resolution, c.certified]),
+    gateFails.map((c) => [c.id, c.resolution, c.certified]),
     [
-      ["claim-1", "better than the leading Claude Code port", true],
-      ["claim-2", "not certified: V1-cursor failed", false],
+      ["claim-1", "not certified: V1-claude failed", false],
+      ["claim-2", "not certified: V1-claude failed", false],
     ],
   );
-  const unsealed = claimRun([3, 5], [1, 2], [1, 1], { controls: [CLAUDE], seal: [{ run: "t01.E.1", why: "E arm saw the port session context" }] });
+  const unsealed = claimRun([3, 5], [1, 2], { seal: [{ run: "t01.H.1", why: "H arm saw the claude-plugin session context" }] });
   assert.deepEqual(
     unsealed.map((c) => [c.id, c.resolution, c.certified]),
     [
       ["claim-1", "not certified: V6-sealed failed", false],
-      ["claim-2", "not certified: V1-cursor not scored, V6-sealed failed", false],
+      ["claim-2", "not certified: V6-sealed failed", false],
     ],
   );
+});
+
+test("newcombe matches Newcombe's worked example and needs both sides observed", () => {
+  const [lo, hi] = newcombe(56, 70, 48, 80);
+  assert.deepEqual([lo.toFixed(4), hi.toFixed(4)], ["0.0524", "0.3339"]);
+  assert.equal(newcombe(1, 2, 0, 0), null);
+});
+
+test("outcome behaviors stay out of process means and comparisons, and solved rates are differenced", () => {
+  const outcome = (arm, verdicts) => obs(arm, "O-solved", verdicts).map((o) => ({ ...o, unit: "run", source: "outcome" }));
+  const r = score(
+    base(
+      [
+        ...passes("H", "B7-cite-read", 4, 4),
+        ...passes("U", "B7-cite-read", 2, 4),
+        ...passes("N", "B7-cite-read", 0, 4),
+        ...outcome("H", ["pass", "pass", "pass", "fail"]),
+        ...outcome("U", ["pass", "fail", "fail", "fail"]),
+        ...outcome("N", ["fail", "fail", "fail", "fail"]),
+        ...obs("H", "O-t04-t0-empty", ["pass"]),
+        ...obs("U", "O-t04-t0-empty", ["fail"]),
+      ],
+      { controls: [HU], comparisons: [{ reference: "U", treatment: "H", gate: "V1-claude" }], claims: CLAIMS, outcomeDiffs: [["H", "U"], ["U", "N"]] },
+    ),
+  );
+  assert.deepEqual(r.comparisons[0].behaviors.map((b) => b.behavior), ["B7-cite-read"]);
+  assert.equal(r.claims[0].diff, 0.5);
+  assert.equal(r.claims[0].behaviors, 1);
+  assert.deepEqual(r.outcomes.processMean, { H: 1, N: 0, U: 0.5 });
+  assert.deepEqual(r.outcomes.solved.H, { pass: 3, n: 4, wilson95: wilson(3, 4) });
+  assert.deepEqual(
+    r.outcomes.diffs.map((d) => [d.t, d.r, d.diff, d.ci95, d.meanDiff]),
+    [
+      ["H", "U", 0.5, newcombe(3, 4, 1, 4), 1],
+      ["U", "N", 0.25, newcombe(1, 4, 0, 4), null],
+    ],
+  );
+  assert.deepEqual(r.outcomes.cells.map((c) => `${c.behavior} ${c.arm}`).sort(), ["O-solved H", "O-solved N", "O-solved U", "O-t04-t0-empty H", "O-t04-t0-empty N", "O-t04-t0-empty U"]);
 });
 
 test("a cross-install read or an uncalibrated consensus judge fails its gate", () => {

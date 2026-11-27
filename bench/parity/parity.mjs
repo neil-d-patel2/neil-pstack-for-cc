@@ -8,11 +8,12 @@
 //
 //   node bench/parity/parity.mjs --init --stamp S [--from S0] [--tasks t01,t02,t03,t04,t05] [--arms N,U,H,B] [--reps 3] [--tree H=<ref>]...
 //   node bench/parity/parity.mjs --tick --stamp S [--budget 585] [--lanes 3]   run up to --lanes Claude jobs at once until the budget would be exceeded
-//   node eval/parity/parity.mjs --status --stamp S
-//   node eval/parity/parity.mjs --rejudge --stamp S               drop every verdict and calibration result; later ticks regrade the saved runs
-//   node eval/parity/parity.mjs --retrace --stamp S               rebuild each done run's trace and packet from its saved transcripts and drop its verdicts
-//   node eval/parity/parity.mjs --judges J1,J3 --exclude J2 --why "..." --stamp S   change the consensus pair; later ticks grade what it lacks
-//   node eval/parity/parity.mjs --report --stamp S                rescore and rewrite report.md from saved evidence, no model calls
+//   node bench/parity/parity.mjs --status --stamp S
+//   node bench/parity/parity.mjs --rejudge --stamp S               drop every verdict and calibration result; later ticks regrade the saved runs
+//   node bench/parity/parity.mjs --retrace --stamp S               rebuild each done run's trace and packet from its saved transcripts and drop its verdicts
+//   node bench/parity/parity.mjs --judges J1,J3 --exclude J2 --why "..." --stamp S   change the consensus pair; later ticks grade what it lacks
+//   node bench/parity/parity.mjs --report --stamp S                rescore and rewrite report.md from saved evidence, no model calls
+//   node bench/parity/parity.mjs --rescore-outcomes --stamp S      rescore every done run's outcome.json from its snapshots, then --report
 
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -28,7 +29,8 @@ import { CLAUDE_JUDGE_SET, consensus, JUDGES, judgePrompt, parseVerdicts, reques
 import { MUTATIONS, principleTitles } from "./mutate.mjs";
 import { render } from "./packet.mjs";
 import { planRuns, summary } from "./plan.mjs";
-import { CLAIMS, score } from "./score.mjs";
+import { snapshot, writeOutcome } from "./outcomes.mjs";
+import { CLAIMS, isOutcome, newcombe, score, SOLVED } from "./score.mjs";
 import { seedRepo } from "./seeds/repo.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -104,7 +106,8 @@ function init() {
   const reusable = (r) => {
     if (!copyable(source, trees, r.arm)) return false;
     const trace = readJson(join(OUT, from, "runs", r.key, "trace.json"));
-    return Boolean(trace && promptsMatch(loadTask(r.task), trace));
+    // A run saved before outcome scoring has no snapshots to score, so it is planned fresh.
+    return Boolean(trace && promptsMatch(loadTask(r.task), trace) && existsSync(join(OUT, from, "runs", r.key, "ws", "t0")));
   };
   const sourceRuns = (source?.runs ?? []).map((r) => ({ ...r, sandbox: r.sandbox ?? source.sandbox }));
   const { runs, counts } = planRuns({ sourceRuns, taskIds, armIds, reps, reusable, sandbox: S });
@@ -217,6 +220,7 @@ async function turnJob(run, index) {
   const outPath = join(dir, `turn-${index}.jsonl`);
   const prompt = promptFor(arm, task.turns[index].prompt);
   const r = await runProc(cmd, prompt, outPath, TURN_TIMEOUT_S);
+  snapshot(ws, join(dir, "ws", `t${index}`));
   const events = streamEvents(outPath);
   const result = events.findLast((e) => e.type === "result");
   const sessionOut = result?.session_id ?? events.find((e) => e.type === "system" && e.subtype === "init")?.session_id ?? session;
@@ -283,6 +287,7 @@ function finalize(run) {
   const trace = savedTrace(run);
   if (typeof trace === "string") return writeJson(join(dir, "FAILED.json"), { reason: trace });
   writeTrace(run, trace, homeViolations(arm, home));
+  writeOutcome(dir, run.task, task.turns.length);
   writeFileSync(join(dir, "DONE"), new Date().toISOString());
 }
 
@@ -478,9 +483,21 @@ function observations() {
       const graders = deciding.filter((j) => kept[j].some((v) => v.behavior === f.behavior && v.unit === f.unit));
       obs.push({ arm: run.arm, run: run.key, behavior: f.behavior, unit: f.unit, verdict: f.verdict, source: f.source, graders });
     }
+    const outcome = readJson(join(dir, "outcome.json"));
+    if (!outcome) continue;
+    const short = run.task.slice(0, 3);
+    for (const c of outcome.checks) obs.push({ arm: run.arm, run: run.key, behavior: `O-${short}-${c.id}`, unit: c.unit, verdict: c.verdict === "error" ? "fail" : c.verdict, source: "outcome", graders: ["outcome"] });
+    obs.push({ arm: run.arm, run: run.key, behavior: SOLVED, unit: "run", verdict: outcome.solved ? "pass" : "fail", source: "outcome", graders: ["outcome"] });
   }
   return obs;
 }
+
+/** The solved-rate differences the report heads with, treatment first. */
+const OUTCOME_DIFFS = [
+  ["H", "U"],
+  ["H", "B"],
+  ["U", "N"],
+];
 
 /** Distinct grader sets over one arm's observations of one behavior, with counts, like `J1+J3 x8`. */
 function gradersCell(obs, behavior, arm) {
@@ -546,10 +563,12 @@ function report() {
     calibration: cal,
     runs: { total: runs.length, inconclusive: runs.filter((r) => state(r).status === "failed").length },
     judged: { kept, dropped },
+    outcomeDiffs: OUTCOME_DIFFS.filter(([t, r]) => arms.includes(t) && arms.includes(r)),
   });
-  writeJson(join(E, "report.json"), { judges: set, result, calibration: cal, observations: obs });
+  const { cells: outcomeCells, solved, diffs } = result.outcomes;
+  writeJson(join(E, "report.json"), { judges: set, result, calibration: cal, observations: obs, outcomes: { cells: outcomeCells, solved, diffs } });
 
-  const behaviors = [...new Set(obs.map((o) => o.behavior))].sort();
+  const behaviors = [...new Set(obs.map((o) => o.behavior))].filter((b) => !isOutcome(b)).sort();
   const cellOf = (b, a) => result.cells.find((c) => c.behavior === b && c.arm === a);
   const name = (j) => `${j} (${JUDGES[j].model})`;
   const L = [];
@@ -591,6 +610,7 @@ function report() {
     L.push(`| ${b} | ${arms.map((a) => pct(cellOf(b, a))).join(" | ")} | ${verdicts.join(" | ")} |`);
   }
   L.push("", "Wilson 95% intervals are in report.json. n is small by design at the smoke stage.", "");
+  L.push(...outcomesSection(result, obs, arms));
   L.push("## Who graded each cell", "", `| Behavior | ${arms.join(" | ")} |`, `|---|${arms.map(() => "---|").join("")}`);
   for (const b of behaviors) L.push(`| ${b} | ${arms.map((a) => gradersCell(obs, b, a)).join(" | ")} |`);
   L.push("");
@@ -634,6 +654,48 @@ function report() {
   writeFileSync(join(E, "report.md"), `${L.join("\n")}\n`);
   console.log(`wrote ${join(E, "report.md")}: ${result.comparisons.map((c) => `${c.treatment} vs ${c.reference} ${c.outcome}`).join("; ")}`);
   return result;
+}
+
+const interval = (ci) => (ci ? `[${ci[0].toFixed(2)}, ${ci[1].toFixed(2)}]` : "-");
+const rate = (pass, n, ci) => (n ? `${pass}/${n} ${interval(ci)}` : "-");
+
+/**
+ * Hidden-check results per arm: a summary row per arm, the headline solved-rate differences, then every check.
+ * @param {import("./score.mjs").Result} result
+ */
+function outcomesSection(result, obs, arms) {
+  const { solved, processMean, diffs, cells } = result.outcomes;
+  const L = ["## Outcomes", ""];
+  if (!cells.length) return [...L, "No run has an outcome.json yet.", ""];
+  const vsU = (a) => {
+    if (a === "U" || !solved.U?.n || !solved[a]?.n) return "-";
+    const d = solved[a].pass / solved[a].n - solved.U.pass / solved.U.n;
+    return `${signed(d)} ${interval(newcombe(solved[a].pass, solved[a].n, solved.U.pass, solved.U.n))}`;
+  };
+  L.push("| Arm | Process mean | Solved (95% Wilson) | Solved minus U (95% Newcombe) |", "|---|---|---|---|");
+  for (const a of arms) L.push(`| ${a} | ${processMean[a] === null ? "-" : processMean[a].toFixed(2)} | ${rate(solved[a].pass, solved[a].n, solved[a].wilson95)} | ${vsU(a)} |`);
+  L.push("");
+  for (const d of diffs) L.push(`- ${d.t} minus ${d.r}, solved: ${d.diff === null ? "not observed on both" : `${signed(d.diff)} ${interval(d.ci95)}`}; mean over checks: ${d.meanDiff === null ? "-" : signed(d.meanDiff)}.`);
+  L.push("", "A run is solved when every required check of every turn passed. A check that errored counts as failed.", "");
+  const checks = [...new Set(cells.map((c) => c.behavior))].filter((b) => b !== SOLVED).sort();
+  const unitOf = (b) => obs.find((o) => o.behavior === b)?.unit ?? "-";
+  L.push(`| Check | Unit | ${arms.join(" | ")} |`, `|---|---|${arms.map(() => "---|").join("")}`);
+  for (const b of [SOLVED, ...checks]) {
+    const at = (a) => cells.find((c) => c.behavior === b && c.arm === a);
+    L.push(`| ${b} | ${unitOf(b)} | ${arms.map((a) => (at(a) ? rate(at(a).pass, at(a).applicable, at(a).wilson95) : "-")).join(" | ")} |`);
+  }
+  return [...L, ""];
+}
+
+/** Rescores every done run's outcome from its saved snapshots and replies, then rewrites the report. No model call. */
+function rescoreOutcomes() {
+  const done = plan().runs.filter((r) => state(r).status === "done");
+  for (const run of done) {
+    const o = writeOutcome(runDir(run), run.task, loadTask(run.task).turns.length);
+    console.log(`${run.key}: ${o.solved ? "solved" : "not solved"}, ${o.checks.filter((c) => c.verdict === "pass").length}/${o.checks.length} checks pass`);
+  }
+  console.log(`rescored ${done.length} done runs`);
+  report();
 }
 
 const dropVerdicts = (dir, judges = ["J1", "J2", "J3"]) => {
@@ -706,4 +768,5 @@ else if (flag("rejudge")) rejudge();
 else if (flag("retrace")) retrace();
 else if (flag("judges")) setJudges();
 else if (flag("report")) report();
-else console.error("one of --init, --tick, --status, --rejudge, --retrace, --judges, --report");
+else if (flag("rescore-outcomes")) rescoreOutcomes();
+else console.error("one of --init, --tick, --status, --rejudge, --retrace, --judges, --report, --rescore-outcomes");

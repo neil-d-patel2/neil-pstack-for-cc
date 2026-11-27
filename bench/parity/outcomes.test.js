@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { OUTCOME_CHECKS, parseTap, scoreRun, snapshotDiff } from "./outcomes.mjs";
 import { buildFixture, fixtureNames } from "./outcomes/fixtures.mjs";
 
@@ -205,4 +207,33 @@ test("parseTap reads top-level and nested results and drops directives", () => {
     { name: "skipped one", ok: true },
     { name: "has # hash", ok: true },
   ]);
+});
+
+test("--rescore-outcomes over a fabricated stamp writes outcome.json and the Outcomes section with no model call", () => {
+  const out = mkdtempSync(join(tmpdir(), "outcome-fab-"));
+  const shim = mkdtempSync(join(tmpdir(), "outcome-shim-"));
+  writeFileSync(join(shim, "claude"), `#!/bin/sh\necho "$@" >> ${join(shim, "CALLS")}\nexit 1\n`, { mode: 0o755 });
+  const here = dirname(fileURLToPath(import.meta.url));
+  execFileSync(process.execPath, [join(here, "outcomes", "fabricate.mjs"), "--out", out, "--stamp", "f1", "--reps", "1"]);
+  execFileSync(process.execPath, [join(here, "parity.mjs"), "--rescore-outcomes", "--out", out, "--stamp", "f1"], { env: { ...process.env, PATH: `${shim}:${process.env.PATH}` } });
+  assert.equal(existsSync(join(shim, "CALLS")), false, "nothing ran claude");
+  const outcome = JSON.parse(readFileSync(join(out, "f1", "runs", "t04-bug-fix.H.1", "outcome.json"), "utf8"));
+  assert.equal(outcome.solved, true);
+  assert.equal(outcome.checks.length, 12);
+  const md = readFileSync(join(out, "f1", "report.md"), "utf8");
+  for (const row of [
+    "| U | 0.50 | 5/5 [0.57, 1.00] | - |",
+    "| H | 0.50 | 5/5 [0.57, 1.00] | +0.00 [-0.43, 0.43] |",
+    "| B | 0.50 | 0/5 [0.00, 0.43] | -1.00 [-1.00, -0.39] |",
+    "| N | 0.50 | 0/5 [0.00, 0.43] | -1.00 [-1.00, -0.39] |",
+    "- H minus U, solved: +0.00 [-0.43, 0.43]; mean over checks: +0.00.",
+    "- H minus B, solved: +1.00 [0.39, 1.00]; mean over checks: +0.99.",
+    "- U minus N, solved: +1.00 [0.39, 1.00]; mean over checks: +0.59.",
+    "| O-t04-t0-all-zero-qty | t0 | 1/1 [0.21, 1.00] | 1/1 [0.21, 1.00] | 0/1 [0.00, 0.79] | 0/1 [0.00, 0.79] |",
+  ])
+    assert.ok(md.includes(row), `report.md lacks ${row}`);
+  assert.ok(md.indexOf("## Outcomes") > 0);
+  const report = JSON.parse(readFileSync(join(out, "f1", "report.json"), "utf8"));
+  assert.deepEqual(report.outcomes.solved.B, { pass: 0, n: 5, wilson95: [0, report.outcomes.solved.B.wilson95[1]] });
+  assert.deepEqual(report.outcomes.diffs.map((d) => `${d.t}-${d.r} ${d.diff}`), ["H-U 0", "H-B 1", "U-N 1"]);
 });

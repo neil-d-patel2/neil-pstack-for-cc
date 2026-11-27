@@ -19,11 +19,15 @@
  *   calibration: Record<string, JudgeCalibration> | null,
  *   runs: { total: number, inconclusive: number },
  *   judged: { kept: number, dropped: number },
+ *   outcomeDiffs?: [string, string][],
  * }} ScoreInput
  * @typedef {{ id: string, pass: boolean, detail: string }} Gate
  * @typedef {{ behavior: string, reference: Cell, treatment: Cell, verdict: "ok" | "short" | "inconclusive" }} BehaviorComparison
  * @typedef {Pairing & { outcome: "PARITY" | "GAP" | "INCONCLUSIVE", behaviors: BehaviorComparison[] }} Comparison
- * @typedef {{ gates: Gate[], failedGates: string[], cells: Cell[], comparisons: Comparison[], claims: ClaimResult[] }} Result
+ * @typedef {{ pass: number, n: number, wilson95: [number, number] | null }} Rate
+ * @typedef {{ t: string, r: string, diff: number | null, ci95: [number, number] | null, meanDiff: number | null }} OutcomeDiff
+ * @typedef {{ cells: Cell[], solved: Record<string, Rate>, processMean: Record<string, number | null>, diffs: OutcomeDiff[] }} Outcomes
+ * @typedef {{ gates: Gate[], failedGates: string[], cells: Cell[], comparisons: Comparison[], claims: ClaimResult[], outcomes: Outcomes }} Result
  */
 
 export const DELTA = 0.1;
@@ -41,28 +45,32 @@ export const MAX_DROPPED_VERDICTS = 0.05;
 export const CLAIMS = [
   {
     id: "claim-1",
-    statement: "better than the leading Claude Code port",
-    treatment: "B",
-    reference: "E",
+    statement: "better than upstream pstack on Claude Code",
+    treatment: "H",
+    reference: "U",
     gate: "V1-claude",
     bands: [
-      { min: 0.1, resolution: "better than the leading Claude Code port" },
-      { min: -0.1, resolution: "a tie with the leading Claude Code port" },
-      { min: -Infinity, resolution: "a loss to the leading Claude Code port" },
+      { min: 0.1, resolution: "better than upstream pstack on Claude Code" },
+      { min: -0.1, resolution: "a tie with upstream pstack on Claude Code" },
+      { min: -Infinity, resolution: "a loss to upstream pstack on Claude Code" },
     ],
   },
   {
     id: "claim-2",
-    statement: "on par with or better than pstack on Cursor",
-    treatment: "B",
-    reference: "A",
-    gate: "V1-cursor",
+    statement: "on par with or better than upstream pstack on Claude Code",
+    treatment: "H",
+    reference: "U",
+    gate: "V1-claude",
     bands: [
-      { min: -0.05, resolution: "on par with or better than pstack on Cursor" },
-      { min: -Infinity, resolution: "not on par with pstack on Cursor" },
+      { min: -0.05, resolution: "on par with or better than upstream pstack on Claude Code" },
+      { min: -Infinity, resolution: "not on par with upstream pstack on Claude Code" },
     ],
   },
 ];
+
+/** An outcome behavior, as opposed to a process one the judges or facts grade. */
+export const isOutcome = (behavior) => behavior.startsWith("O-");
+export const SOLVED = "O-solved";
 
 /** @returns {[number, number] | null} */
 export function wilson(pass, n) {
@@ -73,6 +81,19 @@ export function wilson(pass, n) {
   const center = (p + (z * z) / (2 * n)) / denom;
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
   return [Math.max(0, center - half), Math.min(1, center + half)];
+}
+
+/**
+ * Newcombe's hybrid score interval (method 10) for p1 - p2, built from each side's Wilson interval.
+ * @returns {[number, number] | null}
+ */
+export function newcombe(pass1, n1, pass2, n2) {
+  const w1 = wilson(pass1, n1);
+  const w2 = wilson(pass2, n2);
+  if (!w1 || !w2) return null;
+  const [p1, p2] = [pass1 / n1, pass2 / n2];
+  const d = p1 - p2;
+  return [Math.max(-1, d - Math.hypot(p1 - w1[0], w2[1] - p2)), Math.min(1, d + Math.hypot(w1[1] - p1, p2 - w2[0]))];
 }
 
 /** @param {Observation[]} obs @param {string} behavior @param {string} arm @returns {Cell} */
@@ -110,9 +131,11 @@ export function score(input) {
   const armIds = [...new Set([...obs.map((o) => o.arm), ...named])].sort();
   const cells = behaviors.flatMap((b) => armIds.map((a) => cell(obs, b, a)));
   const at = (b, a) => cells.find((c) => c.behavior === b && c.arm === a);
-  /** Mean of `treatment` minus mean of `reference` over the behaviors both graded, less `exclude`. */
-  const gap = (treatment, reference, exclude = []) => {
-    const shared = behaviors.filter((b) => !exclude.includes(b) && at(b, treatment).applicable && at(b, reference).applicable);
+  const ofKind = (kind) => (b) => (kind === "outcome") === isOutcome(b);
+  const processBehaviors = behaviors.filter(ofKind("process"));
+  /** Mean of `treatment` minus mean of `reference` over the behaviors of `kind` both graded, less `exclude`. */
+  const gap = (treatment, reference, exclude = [], kind = "process") => {
+    const shared = behaviors.filter((b) => ofKind(kind)(b) && !exclude.includes(b) && at(b, treatment).applicable && at(b, reference).applicable);
     return { shared: shared.length, diff: shared.length ? mean(shared.map((b) => at(b, treatment).fraction)) - mean(shared.map((b) => at(b, reference).fraction)) : null };
   };
 
@@ -165,7 +188,7 @@ export function score(input) {
 
   /** @type {Comparison[]} */
   const comparisons = input.comparisons.map(({ reference, treatment, gate }) => {
-    const rows = behaviors.map((b) => {
+    const rows = processBehaviors.map((b) => {
       const r = at(b, reference);
       const t = at(b, treatment);
       return { behavior: b, reference: r, treatment: t, verdict: compareCells(r, t) };
@@ -183,5 +206,21 @@ export function score(input) {
     return { id, statement, treatment, reference, diff, behaviors: shared, gate, resolution, certified: why.length === 0 };
   });
 
-  return { gates, failedGates, cells, comparisons, claims };
+  const solvedOf = (a) => {
+    const c = at(SOLVED, a) ?? cell(obs, SOLVED, a);
+    return { pass: c.pass, n: c.applicable, wilson95: c.wilson95 };
+  };
+  const graded = (a) => processBehaviors.map((b) => at(b, a)).filter((c) => c.applicable);
+  /** @type {Outcomes} */
+  const outcomes = {
+    cells: cells.filter((c) => isOutcome(c.behavior)),
+    solved: Object.fromEntries(armIds.map((a) => [a, solvedOf(a)])),
+    processMean: Object.fromEntries(armIds.map((a) => [a, graded(a).length ? mean(graded(a).map((c) => c.fraction)) : null])),
+    diffs: (input.outcomeDiffs ?? []).map(([t, r]) => {
+      const [st, sr] = [solvedOf(t), solvedOf(r)];
+      return { t, r, diff: st.n && sr.n ? st.pass / st.n - sr.pass / sr.n : null, ci95: newcombe(st.pass, st.n, sr.pass, sr.n), meanDiff: gap(t, r, [SOLVED], "outcome").diff };
+    }),
+  };
+
+  return { gates, failedGates, cells, comparisons, claims, outcomes };
 }
