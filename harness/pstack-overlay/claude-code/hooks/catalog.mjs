@@ -262,7 +262,7 @@ const JUDGMENT_ROLES = new Set([
 
 export const OMIT_MODEL = new Set(["inherit-parent", "auto"]);
 
-const JUDGE_VALUES = new Set([...OMIT_MODEL, MODEL_TIERS[0]]);
+const JUDGE_VALUES = new Set([...OMIT_MODEL, MODEL_TIERS[0], "fable"]);
 
 /** @returns {{ role: string, value: string, line: number }[]} */
 export function judgeFloor(text) {
