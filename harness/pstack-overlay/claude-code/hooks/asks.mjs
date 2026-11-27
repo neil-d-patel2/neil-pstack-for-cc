@@ -238,6 +238,8 @@ function mergedRange(item, s, c) {
 /** The step a completed item carries and the skills that step names, when it names any. */
 function completedStep(item, s, c) {
   const listed = s.tasks.find((t) => t.id !== null && t.id === item.id);
+  // A resumed session catches its list up by completing items it never started, so only an item once in progress is asked.
+  if (listed?.status === "pending") return null;
   const subject = item.subject ?? listed?.subject ?? null;
   const found = subject ? stepOf(subject, s.playbooks, c) : null;
   // The item and the call that completes it are verbatim tool input, so a skip or a note of earlier work there is certain.
