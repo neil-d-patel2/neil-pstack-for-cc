@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { briefLedger, briefPlaybook, citedPrinciples, docsIn, ledgersIn, list, modelRole, norm, OMIT_MODEL, playbookRead, stepNeeds, stepOf, stepRange } from "./catalog.mjs";
-import { ABSOLUTE, fileKind, gitBashPath, inRepo, initsRepo, isHarness, isIgnored, isSource, MCP_PR, namedPaths, runsScript, shellWrites, throwawayRepos, vcsVerbs } from "./kinds.mjs";
+import { ABSOLUTE, bare, fileKind, gitBashPath, inRepo, initsRepo, isHarness, isIgnored, isSource, MCP_PR, namedPaths, runsScript, shellWrites, throwawayRepos, vcsVerbs } from "./kinds.mjs";
 import { modeOf } from "./trace.mjs";
 
 /** @typedef {import("./trace.mjs").Action} Action */
@@ -76,7 +76,7 @@ export function triggersOf(action) {
         ...(MCP_PR.merge.test(action.tool) ? [{ kind: "pr-merge" }] : []),
       ];
     case "spawn":
-      return [WORK, ...(action.agentType === "poteto-agent" ? [{ kind: "change", spawn: action }] : []), { kind: "spawn", spawn: action }];
+      return [WORK, ...(bare(action.agentType) === "poteto-agent" ? [{ kind: "change", spawn: action }] : []), { kind: "spawn", spawn: action }];
     default:
       return [];
   }
@@ -425,7 +425,7 @@ export const RULES = [
       // The playbooks hand code to a poteto-agent, so its spawn counts as a code edit.
       const edited = s.actions
         .slice(since + 1)
-        .some((a) => a.ok !== false && ((a.kind === "spawn" && a.agentType === "poteto-agent") || triggersOf(a).some((x) => x.kind === "code-edit")));
+        .some((a) => a.ok !== false && ((a.kind === "spawn" && bare(a.agentType) === "poteto-agent") || triggersOf(a).some((x) => x.kind === "code-edit")));
       // A commit into a repository this command or an earlier one made in a temp directory is a throwaway, not the work.
       const throwaways = throwawayRepos(s.actions.flatMap((a) => (a.kind === "shell" ? [a.command] : [])));
       return !initsRepo(t.command, throwaways) && (edited || namedPaths(t.command).some((p) => fileKind(p) === "code"));
@@ -453,7 +453,7 @@ export const RULES = [
     mode: "ask",
     scope: "any",
     cites: "Before review → the **no-comments** skill",
-    when: (t, s) => !s.spawnTypes.includes("comment-sicko"),
+    when: (t, s) => !s.spawnTypes.map(bare).includes("comment-sicko"),
     target: () => "span",
     docs: () => ["skill:no-comments"],
     say: (t, s, c, unread) => `Before this PR opens, read ${paths(unread)} in full and run it on the diff, or spawn \`comment-sicko\` on it.`,
@@ -532,7 +532,7 @@ function undelegated(t, s, c) {
   for (const name of s.playbooks) {
     if (!c.playbooks[name].role || !delegationStep(name, c)) continue;
     // Only a poteto-agent is the delegate a playbook hands code to; an explorer, reader or reviewer spawn is not.
-    const spawns = s.actions.slice(s.playbookReadAt[name] + 1).filter((a) => a.kind === "spawn" && a.agentType === "poteto-agent" && a.ok !== false).length;
+    const spawns = s.actions.slice(s.playbookReadAt[name] + 1).filter((a) => a.kind === "spawn" && bare(a.agentType) === "poteto-agent" && a.ok !== false).length;
     const target = spawns ? `${name} after spawn ${spawns}` : name;
     if (!s.asked.has(askId("delegate", target))) return { name, spawns, target };
   }

@@ -15,6 +15,9 @@ export const baseName = (path) => path.split(/[\\/]/).pop();
 
 export const MODEL_TIERS = ["opus", "sonnet", "haiku"];
 
+/** An agent or command name without the plugin's `pstack:` prefix, so `pstack:poteto-agent` is `poteto-agent`. */
+export const bare = (name) => (typeof name === "string" ? name.replace(/^pstack:/, "") : name);
+
 export const READER_WRAPPERS = ["sudo", "command", "env", "xargs", "nohup", "time"];
 export const WRITE_COMMANDS = ["tee", "rm", "rmdir", "mv", "cp", "mkdir", "touch", "dd", "install", "ln", "truncate", "chmod", "chown"];
 export const GIT_WRITES = ["commit", "push", "checkout", "reset", "switch", "restore", "merge", "rebase", "cherry-pick", "revert", "clean", "am", "apply", "add", "rm", "mv", "pull", "init", "clone"];

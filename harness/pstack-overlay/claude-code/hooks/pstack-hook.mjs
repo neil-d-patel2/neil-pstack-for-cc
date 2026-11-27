@@ -2,17 +2,18 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { check, note, spanOf } from "./asks.mjs";
 import { judgeFloor, ledger, list, loadCatalog, modelsFile, modelTable, playbookRead, skipsFileLines, STANDING_WAIVABLE } from "./catalog.mjs";
 import { blockText, gate, previousStop, retryUnmet, stopView } from "./gate.mjs";
-import { baseName, GIT_WRITES, gitBashPath, inRepo, isIgnored, MODEL_TIERS, READER_WRAPPERS, WRITE_COMMANDS } from "./kinds.mjs";
+import { bare, baseName, GIT_WRITES, gitBashPath, inRepo, isIgnored, MODEL_TIERS, READER_WRAPPERS, WRITE_COMMANDS } from "./kinds.mjs";
 import { modeOf, NOT_A_PROMPT, readClaudeTrace, toAction } from "./trace.mjs";
 import { cachedParse, prune } from "./trace-cache.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const MODE_COMMAND = "<command-name>/poteto-mode</command-name>";
+const MODE_COMMAND = /<command-name>\/(?:pstack:)?poteto-mode<\/command-name>/;
+const ADAPTER = "docs/harness/claude-code.md";
 const STOP_BUDGET_MS = 1500;
 // A sixth of the 30 s hook timeout, so a slow run shows in the log long before Claude Code cancels one.
 export const HOOK_BUDGET_MS = 5000;
@@ -183,7 +184,9 @@ Most pstack skills are user-invoked, so the Skill tool refuses them. When a psta
 
 ## Tool mapping
 
-- A \`Task\` or subagent spawn is the Agent tool. \`poteto-agent\` is \`subagent_type: "poteto-agent"\` and Comment Sicko is \`subagent_type: "comment-sicko"\`.
+Read \`${posix.join(posix.dirname(deps.skills), ADAPTER)}\` once per session. It maps the Cursor names in pstack skills to Claude Code.
+
+- pstack's agents carry the plugin's prefix. \`poteto-agent\` is \`subagent_type: "pstack:poteto-agent"\`, Comment Sicko is \`subagent_type: "pstack:comment-sicko"\`, and \`pstack-reader\` is \`subagent_type: "pstack:pstack-reader"\`.
 - Model values below are Agent \`model\` aliases. pstack's tiers, strongest first, are ${list(MODEL_TIERS.map((t) => `\`${t}\``))}. \`inherit-parent\` or \`auto\` omits \`model\`.
 
 ## Standing skips
@@ -203,7 +206,7 @@ const spanSpawns = (root) => {
 
 function traceInMode(transcript, deps, spawns = () => new Set()) {
   const text = transcript ? deps.raw(transcript) : "";
-  if (!text.includes(MODE_COMMAND)) return null;
+  if (!MODE_COMMAND.test(text)) return null;
   const trace = deps.trace(transcript, { spawns, text });
   return modeOf(trace).on ? trace : null;
 }
@@ -211,14 +214,14 @@ function traceInMode(transcript, deps, spawns = () => new Set()) {
 // Inside a subagent the payload names the parent session and the agent's id (measured on 2.1.281).
 function actorInMode(ev, deps) {
   if (!ev.agentType) return traceInMode(ev.transcript, deps, spanSpawns);
-  if (ev.agentType !== "poteto-agent") return null;
+  if (bare(ev.agentType) !== "poteto-agent") return null;
   // With no agent id the hook cannot find the transcript that holds its tags, so an ask could never be spent.
   if (!ev.agentId || !ev.transcript) return null;
   const path = join(dirname(ev.transcript), basename(ev.transcript, ".jsonl"), "subagents", `agent-${ev.agentId}.jsonl`);
   return deps.trace(path, { spawns: spanSpawns, text: deps.raw(path) });
 }
 
-const MODE_PROMPT = /^\s*\/poteto-mode(?:\s+([\s\S]*))?$/;
+const MODE_PROMPT = /^\s*\/(?:pstack:)?poteto-mode(?:\s+([\s\S]*))?$/;
 
 const SKIPS_FILE = "pstack-skips.md";
 const SKIPS_OWNED =
@@ -273,7 +276,7 @@ export function respond(ev, deps) {
       return null;
     case "SubagentStart": {
       const text = sessionContext(ev.transcript, standingOf(ev.cwd, deps), deps);
-      const resident = ev.agentType === "poteto-agent" || ev.agentType === "pstack-reader";
+      const resident = ["poteto-agent", "pstack-reader"].includes(bare(ev.agentType));
       return { kind: "context", event: ev.event, text: resident ? `${text}\n${reminder(deps.skills)}` : text };
     }
     case "UserPromptSubmit": {
@@ -290,7 +293,7 @@ export function respond(ev, deps) {
       const actor = actorInMode(ev, deps);
       mark(Boolean(actor));
       // A poteto-agent is always in the mode, so it gets the ledger even when its transcript cannot be found.
-      if (!actor && ev.agentType !== "poteto-agent") return null;
+      if (!actor && bare(ev.agentType) !== "poteto-agent") return null;
       const noted = actor && ev.action.kind === "shell" ? note(spanOf(actor, ev.action.id || null, waived(), catalog), ev.action, catalog, modelTable(deps.models()), deps.fs) : null;
       const text = [...names.map((n) => ledger(n, catalog)), ...(noted ? [noted.text] : [])].join("\n");
       return text ? { kind: "context", event: ev.event, text } : null;
@@ -298,7 +301,7 @@ export function respond(ev, deps) {
     case "Stop":
     case "SubagentStop": {
       if (deps.gate === "off") return null;
-      if (ev.event === "SubagentStop" && ev.agentType !== "poteto-agent") return null;
+      if (ev.event === "SubagentStop" && bare(ev.agentType) !== "poteto-agent") return null;
       const actor = ev.event === "Stop" ? traceInMode(ev.transcript, deps, spanSpawns) : deps.trace(ev.transcript, { spawns: spanSpawns });
       if (ev.event === "Stop") mark(Boolean(actor));
       const view = actor && modeOf(actor).on ? stopView(actor) : null;
@@ -320,7 +323,7 @@ export function respond(ev, deps) {
     case "PreToolUse": {
       // Agent frontmatter hooks do not fire for agent files (measured on
       // 2.1.281), so the reader's guard is this global registration.
-      const why = ev.action.kind === "shell" && ev.agentType === "pstack-reader" && writeShaped(ev.action.command);
+      const why = ev.action.kind === "shell" && bare(ev.agentType) === "pstack-reader" && writeShaped(ev.action.command);
       if (why) return { kind: "deny", reason: `pstack-reader is read-only: ${why}. Report what you would change instead.` };
       if (writesSkips(ev.action)) return { kind: "deny", reason: SKIPS_OWNED };
       const actor = actorInMode(ev, deps);

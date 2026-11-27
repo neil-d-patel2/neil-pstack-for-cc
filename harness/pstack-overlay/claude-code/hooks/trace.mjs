@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { bare } from "./kinds.mjs";
 
 /**
  * @typedef {{ path: string } & ({ shows: "all" } | { shows: "head", lines: number } | { shows: "range", from: number, to: number | null })} FileShown
@@ -247,7 +248,7 @@ export const spawnOf = (parent, child) =>
  * @returns {{ on: boolean, since: number | null }}
  */
 export function modeOf(trace) {
-  if (trace.sub?.agentType === "poteto-agent") return { on: true, since: 0 };
-  const last = trace.turns.findLast((t) => t.command?.name === "poteto-mode");
+  if (bare(trace.sub?.agentType) === "poteto-agent") return { on: true, since: 0 };
+  const last = trace.turns.findLast((t) => bare(t.command?.name) === "poteto-mode");
   return last && last.command.args.toLowerCase() !== "off" ? { on: true, since: last.index } : { on: false, since: null };
 }

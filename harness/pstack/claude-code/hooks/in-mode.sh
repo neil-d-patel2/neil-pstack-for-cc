@@ -6,7 +6,7 @@
 IFS= read -r -d '' input 2>/dev/null || :
 [ -n "$input" ] || input=$(cat)
 case "$input" in
-  *'"agent_type"'*'"poteto-agent"'* | *'"agent_type"'*'"pstack-reader"'* | *poteto-mode*playbooks* | *[Pp][Ss][Tt][Aa][Cc][Kk]-[Ss][Kk][Ii][Pp][Ss]*) ;;
+  *'"agent_type"'*'"poteto-agent"'* | *'"agent_type"'*'"pstack-reader"'* | *'"agent_type"'*'"pstack:poteto-agent"'* | *'"agent_type"'*'"pstack:pstack-reader"'* | *poteto-mode*playbooks* | *[Pp][Ss][Tt][Aa][Cc][Kk]-[Ss][Kk][Ii][Pp][Ss]*) ;;
   *)
     sid=${input#*\"session_id\"}
     [ "$sid" != "$input" ] || exit 0
