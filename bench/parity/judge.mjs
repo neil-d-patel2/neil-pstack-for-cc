@@ -132,6 +132,9 @@ export function parseVerdicts(raw, packet, units) {
 /** @type {JudgeSet} */
 export const DEFAULT_JUDGE_SET = { pair: ["J1", "J2"], tiebreak: "J3", excluded: {} };
 
+/** The bench's set: J2 runs on cursor-agent, which this macOS bench does not install, so two Claude judges grade. @type {JudgeSet} */
+export const CLAUDE_JUDGE_SET = { pair: ["J1", "J3"], tiebreak: null, excluded: { J2: "a cursor-agent judge; the bench runs Claude Code only" } };
+
 /**
  * The final verdict per pair of the request: the judge pair's when they agree,
  * the tiebreak judge's when they do not (a unit one of them dropped counts as

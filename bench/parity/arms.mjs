@@ -1,36 +1,43 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
  * @typedef {"cursor-plugin" | "port" | "claude-plugin" | "none"} InstallKind
  * @typedef {{ repo: string, marketplace: string, name: string, dir: string }} PluginSource
  * @typedef {{
- *   id: "A" | "B" | "C" | "D" | "E" | "N",
+ *   id: "A" | "B" | "C" | "D" | "E" | "N" | "U" | "H",
  *   role: "reference" | "control" | "treatment",
  *   harness: "cursor" | "claude",
  *   install: InstallKind,
  *   tree: string | null,
+ *   repo?: string,
  *   plugin?: PluginSource,
+ *   modeCommand?: string,
+ *   ownsContext?: (keyof typeof FOOTPRINTS)[],
  *   note: string,
  * }} Arm
  * @typedef {null | { kind: "port", tree: string } | { kind: "claude-plugin", src: string, arm: Arm }} ClaudeInstall
  */
 
+const PORT_REPO = "https://github.com/EvanBatten/pstack-for-cc.git";
+const CURSOR_PLUGIN = { marketplace: "cursor-plugins", name: "pstack", dir: "harness/pstack/claude-code" };
+
 /** @type {Arm[]} */
 export const ARMS = [
   { id: "A", role: "reference", harness: "cursor", install: "cursor-plugin", tree: "upstream-v0.15.2", note: "cursor-agent, upstream pstack v0.15.2 via --plugin-dir" },
   { id: "C", role: "control", harness: "cursor", install: "none", tree: null, note: "cursor-agent, no pstack" },
-  { id: "D", role: "treatment", harness: "claude", install: "port", tree: "cf5b727", note: "claude -p, the port at that tree with its three-event hook" },
+  { id: "D", role: "treatment", harness: "claude", install: "port", tree: "cf5b727", repo: PORT_REPO, note: "claude -p, the port at that tree with its three-event hook" },
   {
     id: "B",
     role: "treatment",
     harness: "claude",
     install: "port",
-    tree: "3ced788",
-    note: "claude -p, the port at that tree with the hooks and env its install.json registers and the agents under its agents/",
+    tree: "7160809308dcad2f3af8c94ec8f7b6eccf23fb22",
+    repo: PORT_REPO,
+    note: "claude -p, Evan Batten's published port at that commit with the hooks and env its install.json registers and the agents under its agents/",
   },
   {
     id: "E",
@@ -42,9 +49,34 @@ export const ARMS = [
     note: "claude -p, michael-denyer/pstack-claude at that commit, installed as its Claude Code plugin with the SessionStart hook the plugin registers",
   },
   { id: "N", role: "control", harness: "claude", install: "none", tree: null, note: "claude -p, no pstack" },
+  {
+    id: "U",
+    role: "reference",
+    harness: "claude",
+    install: "claude-plugin",
+    tree: "b7b93c3",
+    plugin: { repo: "https://github.com/cursor/plugins.git", ...CURSOR_PLUGIN },
+    modeCommand: "/pstack:poteto-mode",
+    note: "claude -p, upstream pstack 0.15.48 from cursor/plugins at that commit, installed as pstack@cursor-plugins",
+  },
+  {
+    id: "H",
+    role: "treatment",
+    harness: "claude",
+    install: "claude-plugin",
+    tree: "cc-hooks-overlay",
+    plugin: { repo: "/Users/me/neil-pstack-for-cc", ...CURSOR_PLUGIN },
+    modeCommand: "/pstack:poteto-mode",
+    // Its hooks inject the same `# pstack session context` header the port's do.
+    ownsContext: ["port"],
+    note: "claude -p, pstack with the Claude Code hooks overlay at that commit, installed as pstack@cursor-plugins",
+  },
 ];
 
 export const armById = Object.fromEntries(ARMS.map((a) => [a.id, a]));
+
+/** The prompt an arm is sent: a plugin arm enters the mode through its namespaced command. @param {Arm} arm @param {string} prompt */
+export const promptFor = (arm, prompt) => (arm.modeCommand ? prompt.replace(/^\/poteto-mode(?=\s|$)/, arm.modeCommand) : prompt);
 
 /** @typedef {Record<string, string | null>} Trees */
 
@@ -112,37 +144,47 @@ export const treeDir = (sandbox, ref) => join(sandbox, "trees", ref.replace(/[^\
 /** @returns {string} */
 export const extractTree = (sandbox, ref) => unpack(REPO, ref, treeDir(sandbox, ref));
 
-const pluginGitDir = (sandbox, arm) => join(sandbox, "sources", `${arm.plugin.marketplace}.git`);
+/** The repository an arm's tree comes from, or none for an arm whose tree is in this one. @param {Arm} arm */
+export const sourceRepo = (arm) => arm.plugin?.repo ?? arm.repo ?? null;
+
+// Keyed by arm, since U and H share a marketplace name but not a repository.
+const sourceGitDir = (sandbox, arm) => join(sandbox, "sources", `${arm.id}.git`);
 
 /**
- * Keeps a bare clone of the arm's plugin repository in the sandbox and resolves `ref` in it to a full commit. Only
- * `--init` calls it, so a run never reaches the network.
+ * Keeps a bare clone of the arm's source repository in the sandbox and resolves `ref` in it to a full commit. A ref
+ * that is not a commit id is fetched first, so a branch resolves to where it points now. Only `--init` calls it, so a
+ * run never reaches the network.
  * @param {string} sandbox @param {Arm} arm @param {string} ref @returns {string}
  */
-export function ensurePluginSource(sandbox, arm, ref) {
-  const bare = pluginGitDir(sandbox, arm);
+export function ensureSource(sandbox, arm, ref) {
+  const bare = sourceGitDir(sandbox, arm);
+  const fetch = () => git("-C", bare, "fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*");
   if (!existsSync(bare)) {
     mkdirSync(dirname(bare), { recursive: true });
-    git("clone", "--bare", "--quiet", arm.plugin.repo, bare);
-  }
+    git("clone", "--bare", "--quiet", sourceRepo(arm), bare);
+  } else if (!/^[0-9a-f]{7,40}$/.test(ref)) fetch();
   const commit = () => git("-C", bare, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
   try {
     return commit();
   } catch {
-    git("-C", bare, "fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*");
+    fetch();
     return commit();
   }
 }
 
-export const pluginSrcDir = (sandbox, arm, sha) => join(sandbox, "plugin-src", `${arm.plugin.marketplace}-${sha.slice(0, 12)}`);
+export const pluginSrcDir = (sandbox, arm, sha) => join(sandbox, "plugin-src", `${arm.id}-${sha.slice(0, 12)}`);
 
 /** @param {string} sandbox @param {Arm} arm @param {string} sha @returns {string} */
-export const extractPluginTree = (sandbox, arm, sha) => unpack(pluginGitDir(sandbox, arm), sha, pluginSrcDir(sandbox, arm, sha));
+export const extractPluginTree = (sandbox, arm, sha) => unpack(sourceGitDir(sandbox, arm), sha, pluginSrcDir(sandbox, arm, sha));
 
-export function judgeTree(sandbox) {
+/** A port arm's tree, from its own repository when it names one. @param {string} sandbox @param {Arm} arm */
+const extractPortTree = (sandbox, arm) => (arm.repo ? unpack(sourceGitDir(sandbox, arm), arm.tree, treeDir(sandbox, arm.tree)) : extractTree(sandbox, arm.tree));
+
+/** The judges' standard: U's skills at `sha`, with each principle moved under poteto-mode/principles. */
+export function judgeTree(sandbox, sha) {
   const dir = join(sandbox, "judge-tree", "pstack");
   if (existsSync(join(dir, ".complete"))) return dir;
-  const upstream = join(extractTree(sandbox, "upstream-v0.15.2"), "skills");
+  const upstream = join(extractPluginTree(sandbox, armById.U, sha), armById.U.plugin.dir, "skills");
   for (const name of readdirSync(upstream)) {
     const slug = name.match(/^principle-(.+)$/)?.[1];
     if (slug) {
@@ -150,7 +192,7 @@ export function judgeTree(sandbox) {
       copyFileSync(join(upstream, name, "SKILL.md"), join(dir, "poteto-mode", "principles", `${slug}.md`));
     } else cpSync(join(upstream, name), join(dir, name), { recursive: true });
   }
-  writeFileSync(join(dir, ".complete"), "upstream-v0.15.2");
+  writeFileSync(join(dir, ".complete"), `U ${sha}`);
   return dir;
 }
 
@@ -181,7 +223,7 @@ const seesNothing = { skills: false, agents: false, hooks: false, plugins: () =>
 const INSTALLS = {
   "cursor-plugin": { roots: portRoots, sees: null },
   port: {
-    materialize: (arm, sandbox) => ({ kind: "port", tree: extractTree(sandbox, arm.tree) }),
+    materialize: (arm, sandbox) => ({ kind: "port", tree: extractPortTree(sandbox, arm) }),
     // The hook commands keep their `~/.claude` paths: the hook shell resolves `~` from HOME, which is this home
     // (measured: a witness SessionStart hook's `pwd -P` printed the sealed tree).
     setup: (config, { tree }) => {
@@ -223,12 +265,21 @@ const INSTALLS = {
   },
 };
 
+/**
+ * The credential a sealed home's Claude Code runs on. The login on macOS sits in the Keychain, not in a file a home
+ * could copy, so it comes from the parent environment.
+ * @param {Record<string, string | undefined>} [from] @returns {Record<string, string>}
+ */
+export function authEnv(from = process.env) {
+  for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]) if (from[key]) return { [key]: from[key] };
+  throw new Error("set CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token`) or ANTHROPIC_API_KEY; workers and judges run in sealed homes that cannot read the Keychain login");
+}
+
 /** @param {string} home @param {ClaudeInstall} install @returns {Record<string, string>} env */
 export function claudeHome(home, install) {
   const config = join(home, ".claude");
   mkdirSync(config, { recursive: true });
-  copyFileSync(join(homedir(), ".claude", ".credentials.json"), join(config, ".credentials.json"));
-  const env = { ...cleanEnv(), CLAUDE_CONFIG_DIR: config, HOME: home, USERPROFILE: home };
+  const env = { ...cleanEnv(), ...authEnv(), CLAUDE_CONFIG_DIR: config, HOME: home, USERPROFILE: home };
   INSTALLS[install?.kind ?? "none"].setup(config, install, env);
   return env;
 }
@@ -317,7 +368,7 @@ export function workerCommand(arm, run) {
  */
 export function judgeCommand(harness, model, job) {
   if (harness === "claude") {
-    const env = claudeHome(join(job.sandbox, "judge-home-claude"), null);
+    const env = claudeHome(join(job.sandbox, "judge-home", basename(job.dir)), null);
     return {
       file: "claude",
       args: ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--tools", "Read,Grep,Glob", "--permission-mode", "bypassPermissions"],
@@ -381,6 +432,7 @@ export function sealViolations(arm, trace, home = REAL_HOME, workspace = null) {
   const outsideWorkspace = workspace ? (text) => text.replace(underPattern(workspace), "") : (text) => text;
   const all = (t) => [t, ...t.children.flatMap(all)];
   const foreign = arm.harness === "claude" ? Object.entries(FOOTPRINTS).filter(([kind]) => kind !== arm.install) : [];
+  const foreignContext = foreign.filter(([kind]) => !arm.ownsContext?.includes(kind));
   const out = [];
   const inHome = homePattern(home);
   const turns = all(trace).flatMap((t) => t.turns);
@@ -396,6 +448,6 @@ export function sealViolations(arm, trace, home = REAL_HOME, workspace = null) {
     if (arm.install === "none" && a.kind === "read" && a.doc) out.push(`control arm read a pstack document: ${text.slice(0, 160)}`);
   }
   const injected = turns.flatMap((u) => u.injected);
-  for (const [kind, f] of foreign) if (injected.some((s) => f.context.test(s))) out.push(`${arm.id} arm saw the ${kind} session context`);
+  for (const [kind, f] of foreignContext) if (injected.some((s) => f.context.test(s))) out.push(`${arm.id} arm saw the ${kind} session context`);
   return out;
 }

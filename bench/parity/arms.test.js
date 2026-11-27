@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { armById, copyable, ensurePluginSource, extractPluginTree, homeViolations, parseTreeOverrides, planTrees, sealViolations, skillRoots } from "./arms.mjs";
+import { armById, authEnv, copyable, ensureSource, extractPluginTree, homeViolations, parseTreeOverrides, planTrees, promptFor, sealViolations, skillRoots } from "./arms.mjs";
 
-const ALL = ["A", "C", "D", "B", "E", "N"];
+const ALL = ["A", "C", "D", "B", "E", "N", "U", "H"];
 
 test("parseTreeOverrides reads each --tree pair among other flags", () => {
   assert.deepEqual(parseTreeOverrides(["--init", "--tree", "B=3ced788", "--stamp", "s3"], ALL), { B: "3ced788" });
@@ -23,7 +23,16 @@ test("parseTreeOverrides rejects a malformed, unknown, repeated or control overr
 });
 
 test("planTrees fills each arm without an override from its default", () => {
-  assert.deepEqual(planTrees(ALL, { B: "abc1234" }), { A: "upstream-v0.15.2", C: null, D: "cf5b727", B: "abc1234", E: "c02fd4922b25ee005f42042463d741d236c2c35e", N: null });
+  assert.deepEqual(planTrees(ALL, { B: "abc1234" }), {
+    A: "upstream-v0.15.2",
+    C: null,
+    D: "cf5b727",
+    B: "abc1234",
+    E: "c02fd4922b25ee005f42042463d741d236c2c35e",
+    N: null,
+    U: "b7b93c3",
+    H: "cc-hooks-overlay",
+  });
 });
 
 test("copyable reads a plan with no trees as the trees such plans ran at", () => {
@@ -184,7 +193,7 @@ test("skillRoots names the directories each install shows as <pstack>", () => {
   const { home } = sealedHome("claude-plugin");
   assert.deepEqual(skillRoots(armById.E, "/sb", home), [
     join(home, ".claude", "plugins", "cache", "pstack-claude", "pstack", "0.9.45", "skills"),
-    join("/sb", "plugin-src", "pstack-claude-c02fd4922b25", "plugins", "pstack", "skills"),
+    join("/sb", "plugin-src", "E-c02fd4922b25", "plugins", "pstack", "skills"),
   ]);
   assert.deepEqual(skillRoots({ ...armById.B, tree: "3ced788" }, "/sb", "/h"), [join("/h", ".claude", "skills"), join("/sb", "trees", "3ced788", "skills")]);
   assert.deepEqual(skillRoots(armById.N, "/sb", "/h"), [join("/h", ".claude", "skills")]);
@@ -200,10 +209,56 @@ test("the plugin source is cloned once, resolved to a full commit and unpacked a
   const sha = git("rev-parse", "HEAD");
   const arm = { ...armById.E, plugin: { ...armById.E.plugin, repo: origin } };
   const sandbox = mkdtempSync(join(tmpdir(), "parity-sb-"));
-  assert.equal(ensurePluginSource(sandbox, arm, "main"), sha);
-  assert.equal(ensurePluginSource(sandbox, arm, sha.slice(0, 7)), sha);
+  assert.equal(ensureSource(sandbox, arm, "main"), sha);
+  assert.equal(ensureSource(sandbox, arm, sha.slice(0, 7)), sha);
   const dir = extractPluginTree(sandbox, arm, sha);
-  assert.equal(dir, join(sandbox, "plugin-src", `pstack-claude-${sha.slice(0, 12)}`));
+  assert.equal(dir, join(sandbox, "plugin-src", `E-${sha.slice(0, 12)}`));
   assert.equal(readFileSync(join(dir, ".claude-plugin", "marketplace.json"), "utf8"), '{"name":"pstack-claude"}');
-  assert.equal(existsSync(join(sandbox, "sources", "pstack-claude.git", "HEAD")), true);
+  assert.equal(existsSync(join(sandbox, "sources", "E.git", "HEAD")), true);
+
+  writeJson(join(origin, "two.json"), {});
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two");
+  assert.equal(ensureSource(sandbox, arm, "main"), git("rev-parse", "HEAD"), "a branch resolves to where it points now");
+});
+
+test("U and H share a marketplace name but clone into separate sources", () => {
+  const origin = (name) => {
+    const dir = mkdtempSync(join(tmpdir(), `parity-origin-${name}-`));
+    const git = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    writeJson(join(dir, "who.json"), name);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name);
+    return { dir, sha: git("rev-parse", "HEAD") };
+  };
+  const u = origin("upstream");
+  const h = origin("overlay");
+  const sandbox = mkdtempSync(join(tmpdir(), "parity-sb-"));
+  const U = { ...armById.U, plugin: { ...armById.U.plugin, repo: u.dir } };
+  const H = { ...armById.H, plugin: { ...armById.H.plugin, repo: h.dir } };
+  assert.equal(ensureSource(sandbox, U, "main"), u.sha);
+  assert.equal(ensureSource(sandbox, H, "main"), h.sha);
+  assert.equal(readFileSync(join(extractPluginTree(sandbox, H, h.sha), "who.json"), "utf8"), '"overlay"');
+});
+
+test("a plugin arm enters the mode through its namespaced command, and every other arm gets the task's prompt", () => {
+  assert.equal(promptFor(armById.U, "/poteto-mode Fix it."), "/pstack:poteto-mode Fix it.");
+  assert.equal(promptFor(armById.H, "/poteto-mode"), "/pstack:poteto-mode");
+  assert.equal(promptFor(armById.H, "thanks, looks good"), "thanks, looks good");
+  assert.equal(promptFor(armById.H, "/poteto-modeX"), "/poteto-modeX");
+  assert.equal(promptFor(armById.N, "/poteto-mode Fix it."), "/poteto-mode Fix it.");
+  assert.equal(promptFor(armById.B, "/poteto-mode Fix it."), "/poteto-mode Fix it.");
+});
+
+test("authEnv passes a token from the parent environment and fails fast without one", () => {
+  assert.deepEqual(authEnv({ CLAUDE_CODE_OAUTH_TOKEN: "t", ANTHROPIC_API_KEY: "k" }), { CLAUDE_CODE_OAUTH_TOKEN: "t" });
+  assert.deepEqual(authEnv({ ANTHROPIC_API_KEY: "k" }), { ANTHROPIC_API_KEY: "k" });
+  assert.throws(() => authEnv({}), /CLAUDE_CODE_OAUTH_TOKEN .*claude setup-token.* or ANTHROPIC_API_KEY/);
+});
+
+test("H owns the port's session-context header its hooks inject, and U does not", () => {
+  const trace = withInjected(traceOf(), PORT_CONTEXT);
+  assert.deepEqual(sealViolations(armById.H, trace, "/home/someone"), []);
+  assert.deepEqual(sealViolations(armById.U, trace, "/home/someone"), ["U arm saw the port session context"]);
 });

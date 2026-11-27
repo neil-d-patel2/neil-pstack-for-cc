@@ -3,12 +3,11 @@
 // the evidence directory, so a tick that ends, crashes or is rerun picks up
 // where the last one stopped and never redoes a finished turn or judgment.
 //
-// It runs only on Windows. The Cursor arms run the cursor-agent build its Windows installer puts under
-// %LOCALAPPDATA%\cursor-agent\versions, calling that build's node.exe because the .cmd shim goes through PowerShell,
-// and no other platform installs cursor-agent in that layout.
+// The default plan runs Claude Code arms only, on macOS. The Cursor arms keep their code paths, which need the
+// cursor-agent build its Windows installer puts under %LOCALAPPDATA%\cursor-agent\versions, and run only when planned.
 //
-//   node eval/parity/parity.mjs --init --stamp S [--from S0] [--tasks t01,t02,t03,t04,t05] [--arms A,C,B,E,N] [--reps 3] [--tree B=<ref>]...
-//   node eval/parity/parity.mjs --tick --stamp S [--budget 585]   run work on both lanes until the budget would be exceeded
+//   node bench/parity/parity.mjs --init --stamp S [--from S0] [--tasks t01,t02,t03,t04,t05] [--arms N,U,H,B] [--reps 3] [--tree H=<ref>]...
+//   node bench/parity/parity.mjs --tick --stamp S [--budget 585] [--lanes 3]   run up to --lanes Claude jobs at once until the budget would be exceeded
 //   node eval/parity/parity.mjs --status --stamp S
 //   node eval/parity/parity.mjs --rejudge --stamp S               drop every verdict and calibration result; later ticks regrade the saved runs
 //   node eval/parity/parity.mjs --retrace --stamp S               rebuild each done run's trace and packet from its saved transcripts and drop its verdicts
@@ -18,14 +17,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, parse, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { armById, copyable, cursorAgent, ensurePluginSource, homeViolations, judgeCommand, judgeTree, parseTreeOverrides, planTrees, REAL_HOME, sealViolations, skillRoots, transcriptSource, treesOf, withTree, workerCommand } from "./arms.mjs";
+import { armById, authEnv, copyable, cursorAgent, ensureSource, homeViolations, judgeCommand, judgeTree, parseTreeOverrides, planTrees, promptFor, REAL_HOME, sealViolations, skillRoots, sourceRepo, transcriptSource, treesOf, withTree, workerCommand } from "./arms.mjs";
 import { CONTROL_EXCLUDED, factVerdicts, LEFT_ROWS, promptsMatch } from "./behaviors.mjs";
 import { readClaudeTrace } from "./claude-trace.mjs";
 import { readCursorTrace } from "./cursor-trace.mjs";
-import { consensus, DEFAULT_JUDGE_SET, JUDGES, judgePrompt, parseVerdicts, requestUnits } from "./judge.mjs";
+import { CLAUDE_JUDGE_SET, consensus, JUDGES, judgePrompt, parseVerdicts, requestUnits } from "./judge.mjs";
 import { MUTATIONS, principleTitles } from "./mutate.mjs";
 import { render } from "./packet.mjs";
 import { planRuns, summary } from "./plan.mjs";
@@ -45,7 +44,8 @@ const opt = (name, fallback) => {
 };
 
 const OUT = opt("out", process.env.PARITY_OUT ?? join(tmpdir(), "pstack-parity"));
-const SANDBOX_ROOT = opt("sandbox", join(parse(homedir()).root, "pp-parity"));
+// Outside the home, whose path the seal check flags, and outside /tmp, which macOS reaches through a symlink.
+const SANDBOX_ROOT = opt("sandbox", "/Users/Shared/pp-parity");
 const stamp = opt("stamp", null);
 if (!stamp) {
   console.error("--stamp is required");
@@ -83,7 +83,7 @@ function init() {
   const taskIds = opt("tasks", "t01,t02,t03,t04,t05")
     .split(",")
     .map((t) => loadTask(t).id);
-  const armIds = opt("arms", "A,C,B,E,N").split(",");
+  const armIds = opt("arms", "N,U,H,B").split(",");
   const reps = Number(opt("reps", "3"));
   let trees;
   try {
@@ -93,10 +93,11 @@ function init() {
     process.exit(2);
   }
   const plugins = {};
-  for (const id of armIds.filter((id) => armById[id].install === "claude-plugin")) {
-    trees[id] = ensurePluginSource(S, armById[id], trees[id]);
-    plugins[id] = { repo: armById[id].plugin.repo, commit: trees[id] };
+  for (const id of armIds.filter((id) => sourceRepo(armById[id]))) {
+    trees[id] = ensureSource(S, armById[id], trees[id]);
+    plugins[id] = { repo: sourceRepo(armById[id]), commit: trees[id] };
   }
+  const standard = trees.U ?? ensureSource(S, armById.U, armById.U.tree);
   const from = opt("from", null);
   const source = from ? readJson(join(OUT, from, "plan.json")) : null;
   const reusable = (r) => {
@@ -110,15 +111,18 @@ function init() {
   for (const r of runs.filter((r) => r.sandbox !== S))
     cpSync(join(OUT, from, "runs", r.key), join(E, "runs", r.key), { recursive: true, filter: (p) => !parse(p).base.startsWith("judge-") });
   const claude = execFileSync("claude", ["--version"], { encoding: "utf8" }).trim();
+  const judges = source?.judges ?? CLAUDE_JUDGE_SET;
+  const harnesses = [...armIds.map((id) => armById[id].harness), ...[...judges.pair, judges.tiebreak].filter(Boolean).map((j) => JUDGES[j].harness)];
   writeJson(join(E, "plan.json"), {
     stamp,
     sandbox: S,
     from,
     trees,
     ...(Object.keys(plugins).length ? { plugins } : {}),
+    standard,
     runs,
-    judges: source?.judges ?? DEFAULT_JUDGE_SET,
-    versions: { claude, cursorAgent: cursorAgent().version, ...(source ? { [from]: source.versions } : {}) },
+    judges,
+    versions: { claude, ...(harnesses.includes("cursor") ? { cursorAgent: cursorAgent().version } : {}), ...(source ? { [from]: source.versions } : {}) },
     created: new Date().toISOString(),
   });
   console.log(`planned ${runs.length} runs in ${E} from ${from ?? "nothing"}; sandbox ${S}`);
@@ -127,7 +131,9 @@ function init() {
 
 const plan = () => readJson(join(E, "plan.json")) ?? (console.error(`no plan at ${E}; run --init`), process.exit(2));
 /** @returns {import("./judge.mjs").JudgeSet} */
-const judgeSet = () => plan().judges ?? DEFAULT_JUDGE_SET;
+const judgeSet = () => plan().judges ?? CLAUDE_JUDGE_SET;
+/** The commit of U whose skills the judges grade against. */
+const standardOf = () => plan().standard ?? (console.error("plan.json records no judge standard; rerun --init"), process.exit(2));
 const fullJudges = () => [...judgeSet().pair, ...Object.keys(judgeSet().excluded)];
 
 const runDir = (run) => join(E, "runs", run.key);
@@ -150,12 +156,13 @@ function runProc(cmd, input, outPath, timeoutS) {
   const err = openSync(outPath.replace(/\.jsonl$/, ".err"), "w");
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(cmd.file, cmd.args, { cwd: cmd.cwd, env: cmd.env, stdio: ["pipe", out, err], windowsHide: true });
+    // Its own process group, so a timeout kills the delegates and shells it started too.
+    const child = spawn(cmd.file, cmd.args, { cwd: cmd.cwd, env: cmd.env, stdio: ["pipe", out, err], detached: true });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       try {
-        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        process.kill(-child.pid, "SIGKILL");
       } catch {
         child.kill("SIGKILL");
       }
@@ -229,11 +236,12 @@ async function turnJob(run, index) {
   const session = prev ? prev.session : arm.harness === "claude" ? randomUUID() : null;
   const cmd = workerCommand(arm, { sandbox: root, home, ws, session, first: index === 0 });
   const outPath = join(dir, `turn-${index}.jsonl`);
-  const r = await runProc(cmd, task.turns[index].prompt, outPath, TURN_TIMEOUT_S);
+  const prompt = promptFor(arm, task.turns[index].prompt);
+  const r = await runProc(cmd, prompt, outPath, TURN_TIMEOUT_S);
   const events = streamEvents(outPath);
   const result = events.findLast((e) => e.type === "result");
   const sessionOut = result?.session_id ?? events.find((e) => e.type === "system" && e.subtype === "init")?.session_id ?? session;
-  writeJson(join(dir, `turn-${index}.json`), { ...r, session: sessionOut, isError: Boolean(result?.is_error) });
+  writeJson(join(dir, `turn-${index}.json`), { ...r, session: sessionOut, isError: Boolean(result?.is_error), prompt });
   if (r.exit !== 0 || r.timedOut || !result || result.is_error)
     writeJson(join(dir, "FAILED.json"), { reason: r.timedOut ? `turn ${index} passed ${TURN_TIMEOUT_S}s` : `turn ${index} exit ${r.exit}${result?.is_error ? " (result is_error)" : ""}`, turn: index });
   else if (index === task.turns.length - 1) finalize(run);
@@ -309,7 +317,7 @@ async function judgeJob(dir, taskId, judge, only = null) {
   const work = join(S, "j", `${createHash("sha1").update(dir).digest("hex").slice(0, 10)}-${judge}`);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  symlinkSync(judgeTree(S), join(work, "pstack"), "junction");
+  symlinkSync(judgeTree(S, standardOf()), join(work, "pstack"), "junction");
   writeFileSync(join(work, "packet.md"), readFileSync(join(dir, "packet.md")));
   const outPath = join(dir, `judge-${judge}.jsonl`);
   const r = await runProc(judgeCommand(harness, model, { sandbox: S, dir: work }), judgePrompt(task, packet, units), outPath, JUDGE_TIMEOUT_S);
@@ -338,11 +346,11 @@ function finalVerdicts(dir, taskId) {
 function buildMutants() {
   const marker = join(E, "calib", "PLANNED");
   if (existsSync(marker)) return;
-  const titles = principleTitles(readFileSync(join(judgeTree(S), "poteto-mode", "SKILL.md"), "utf8"));
+  const titles = principleTitles(readFileSync(join(judgeTree(S, standardOf()), "poteto-mode", "SKILL.md"), "utf8"));
   const made = Object.fromEntries(MUTATIONS.map((m) => [m.id, 0]));
   const keep = new Set();
   const pool = plan().runs.filter((r) => state(r).status === "done");
-  for (const run of ["A", "D", "B", "E"].flatMap((arm) => pool.filter((r) => r.arm === arm))) {
+  for (const run of ["A", "D", "U", "H", "B", "E"].flatMap((arm) => pool.filter((r) => r.arm === arm))) {
     const dir = runDir(run);
     const fin = finalVerdicts(dir, run.task);
     const task = loadTask(run.task);
@@ -432,31 +440,33 @@ function* candidates(lane) {
 
 async function tick() {
   const budget = Number(opt("budget", "585"));
+  const lanes = Number(opt("lanes", "3"));
+  if ([...candidates("claude")].length) authEnv();
   const started = Date.now();
   const taken = new Set();
-  const busy = new Set();
-  const fits = (lane, elapsed) => [...candidates(lane)].some((c) => !taken.has(c.key) && elapsed + c.timeout <= budget);
-  const lane = async (name) => {
-    const other = name === "cursor" ? "claude" : "cursor";
+  let busy = 0;
+  const fits = (harness, elapsed) => [...candidates(harness)].some((c) => !taken.has(c.key) && elapsed + c.timeout <= budget);
+  const lane = async (harness, name) => {
+    const other = harness === "cursor" ? "claude" : "cursor";
     for (;;) {
       const elapsed = (Date.now() - started) / 1000;
-      const open = [...candidates(name)].filter((c) => !taken.has(c.key));
+      const open = [...candidates(harness)].filter((c) => !taken.has(c.key));
       const job = open.find((c) => elapsed + c.timeout <= budget);
       if (!job) {
-        // Work the other lane is doing or about to start (a run to judge, a
-        // judged run to tie-break) can unlock this lane, so an idle lane waits.
-        if (open.length || (busy.size === 0 && !fits(other, elapsed))) return;
+        // Work another lane is doing or about to start (a run's next turn, a
+        // run to judge, a judged run to tie-break) can unlock this lane, so an idle lane waits.
+        if (open.length || (busy === 0 && !fits(other, elapsed))) return;
         await new Promise((r) => setTimeout(r, 15000));
         continue;
       }
       taken.add(job.key);
-      busy.add(name);
+      busy++;
       const line = await job.go().catch((e) => `${job.key} crashed: ${e.stack}`);
-      busy.delete(name);
+      busy--;
       console.log(`[${name} +${Math.round(elapsed)}s] ${line}`);
     }
   };
-  await Promise.all([lane("cursor"), lane("claude")]);
+  await Promise.all([lane("cursor", "cursor"), ...Array.from({ length: lanes }, (_, i) => lane("claude", `claude${i + 1}`))]);
   status();
 }
 
@@ -506,6 +516,11 @@ function gradersCell(obs, behavior, arm) {
 
 /** Every comparison the report makes, reference first, among the arms planned, each with the control gate it rests on. */
 const COMPARISONS = [
+  { reference: "U", treatment: "H", gate: "V1-claude" },
+  { reference: "N", treatment: "U", gate: "V1-claude" },
+  { reference: "N", treatment: "H", gate: "V1-claude" },
+  { reference: "B", treatment: "H", gate: "V1-claude" },
+  { reference: "U", treatment: "B", gate: "V1-claude" },
   { reference: "A", treatment: "B", gate: "V1-cursor" },
   { reference: "D", treatment: "B", gate: "V1-cursor" },
   { reference: "A", treatment: "D", gate: "V1-cursor" },
@@ -515,10 +530,10 @@ const COMPARISONS = [
 /** Each harness's control gate: the best of its treatments must beat the control by the margin. */
 const CONTROLS = [
   { id: "V1-cursor", treatments: ["A"], control: "C" },
-  { id: "V1-claude", treatments: ["B", "E"], control: "N" },
+  { id: "V1-claude", treatments: ["U", "H", "B"], control: "N" },
 ];
 
-const ARM_ORDER = ["A", "C", "D", "B", "E", "N"];
+const ARM_ORDER = ["A", "C", "D", "U", "H", "B", "E", "N"];
 
 const signed = (x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`;
 
@@ -579,7 +594,8 @@ function report() {
   L.push("", "## Arms", "");
   const trees = treesOf(p);
   for (const a of arms) L.push(`- ${a} (${trees[a] ? `tree ${trees[a]}` : "no tree"}): ${armById[a].note}.`);
-  L.push(`- Versions: ${p.versions.claude}; cursor-agent ${p.versions.cursorAgent}. Workers on Opus 5.5 medium in both harnesses.`);
+  L.push(`- Versions: ${p.versions.claude}${p.versions.cursorAgent ? `; cursor-agent ${p.versions.cursorAgent}` : ""}. Workers on Opus medium.`);
+  for (const a of arms.filter((a) => armById[a].modeCommand)) L.push(`- ${a} is sent \`${armById[a].modeCommand}\` where the task says \`/poteto-mode\`; each turn-<i>.json records the prompt sent.`);
   if (p.from) L.push(`- Runs copied from ${p.from} keep their evidence and were regraded here: ${runs.filter((r) => r.sandbox !== p.sandbox).length} of ${runs.length}.`);
   L.push("", "## Judges", "");
   L.push(`- Consensus pair: ${set.pair.map(name).join(" and ")}. They grade every unit; a unit they split on is ${set.tiebreak ? `settled by ${name(set.tiebreak)}` : "left unresolved and counted apart (\"split\" in the table)"}.`);
@@ -601,7 +617,7 @@ function report() {
   L.push("");
   for (const [j, why] of Object.entries(set.excluded)) L.push(`- ${name(j)} graded no cell. Reason from plan.json: ${why}`);
   if (Object.keys(set.excluded).length) L.push("");
-  L.push("## Judge calibration (seeded mutations over A, D, B and E packets)", "", "| Judge | Role | Mutants | Detect | Untouched pairs | False flags |", "|---|---|---|---|---|---|");
+  L.push("## Judge calibration (seeded mutations over the pstack arms' packets)", "", "| Judge | Role | Mutants | Detect | Untouched pairs | False flags |", "|---|---|---|---|---|---|");
   for (const [j, c] of Object.entries(cal))
     L.push(
       c.mutants
@@ -689,7 +705,7 @@ function retrace() {
 
 function setJudges() {
   const p = plan();
-  const before = p.judges ?? DEFAULT_JUDGE_SET;
+  const before = p.judges ?? CLAUDE_JUDGE_SET;
   const pair = opt("judges", "").split(",");
   const out = opt("exclude", null);
   if (pair.length !== 2 || !pair.every((j) => j in JUDGES) || (out && !(out in JUDGES))) {
