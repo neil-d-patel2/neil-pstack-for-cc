@@ -10,6 +10,8 @@ const SKILLS = join(PSTACK, "skills");
 // Outside pstack/ so Cursor, which copies the whole plugin folder, does not install this tree too.
 const OUT = join(ROOT, "harness", "pstack");
 const TREE = "claude-code";
+// Claude-Code-only files, such as the hooks, merged into the tree at the same relative paths.
+const OVERLAY = join(ROOT, "harness", "pstack-overlay", TREE);
 const ADAPTER = "docs/harness/claude-code.md";
 const GUIDE = "docs/guide";
 const MANIFESTS = ["plugin.json", ".claude-plugin/plugin.json"];
@@ -19,6 +21,8 @@ const LINK = /\]\(([^)\s]+)\)/g;
 const README = `# pstack harness tree
 
 This folder is generated from \`pstack/skills\`, \`pstack/agents\`, \`pstack/${GUIDE}\`, \`pstack/${ADAPTER}\`, \`pstack/README.md\`, \`pstack/LICENSE\`, and \`pstack/plugin.json\`. Do not edit it by hand.
+
+The generator also copies every file in \`harness/pstack-overlay/${TREE}/\` to the same path in \`${TREE}/\`. Those files, such as the hooks in \`hooks/\`, are for Claude Code only. A file whose path clashes with a pstack file fails the generator. \`harness/pstack-overlay/README.md\` describes the overlay and how to test it.
 
 Cursor uses \`pstack/\` directly, and Claude Code installs \`${TREE}/\`. The tree leaves out the rest of \`pstack/\`, such as \`pstack/automations\` and \`pstack/assets\`. A relative link to a pstack file that the tree leaves out points at that file on GitHub \`main\` instead.
 
@@ -64,10 +68,17 @@ function file(path) {
   return { bytes: readFileSync(path), executable: (statSync(path).mode & 0o111) !== 0 };
 }
 
-const skills = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
+const skillsIn = (root) => readdirSync(root).filter((name) => existsSync(join(root, name, "SKILL.md")));
+const skillDir = new Map(skillsIn(SKILLS).map((name) => [name, join(SKILLS, name)]));
+const clashes = [];
+for (const name of skillsIn(join(OVERLAY, "skills"))) {
+  if (skillDir.has(name)) clashes.push(`harness/pstack-overlay/${TREE}/skills/${name} clashes with pstack/skills/${name}`);
+  else skillDir.set(name, join(OVERLAY, "skills", name));
+}
+const skills = [...skillDir.keys()];
 
 function classify(skill) {
-  const dir = join(SKILLS, skill);
+  const dir = skillDir.get(skill);
   const others = skills.filter((name) => name !== skill).join("|");
   const route = new RegExp(`the \\*\\*(?<bold>${others})\\*\\* skill|\`/(?<command>${others})\``, "g");
   const linksToSkill = (line, name) => line.includes(`(../${name}/`);
@@ -85,13 +96,13 @@ function classify(skill) {
 }
 
 const classes = new Map(skills.map((skill) => [skill, classify(skill)]));
-const problems = [];
+const problems = [...clashes];
 const users = new Map();
 for (const [skill, { usesCursorNames, wrap }] of classes) {
   if (usesCursorNames.size > 0 && !wrap) problems.push(`skills/${skill}/SKILL.md uses Cursor names but has no H1`);
   for (const key of usesCursorNames) users.set(key, [...(users.get(key) ?? []), skill]);
   // Cursor runs a skill by its folder name and Claude Code lists it by its frontmatter `name`, so the two must match. The Agent Skills spec limits both to SKILL_NAME.
-  const frontmatter = readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const frontmatter = readFileSync(join(skillDir.get(skill), "SKILL.md"), "utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
   const name = frontmatter.match(/^name:(.*)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2");
   if (name !== skill) problems.push(`skills/${skill}/SKILL.md has name ${JSON.stringify(name ?? "")}, not its folder name ${skill}`);
   if (!SKILL_NAME.test(skill) || skill.length > 64) problems.push(`skills/${skill} is not lowercase words joined by hyphens, at most 64 characters`);
@@ -108,12 +119,14 @@ function resolve(from, href) {
   const target = href.replace(/[#?].*/, "");
   if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return undefined;
   const path = posix.join(posix.dirname(from), target).replace(/\/$/, "");
-  return existsSync(join(PSTACK, path)) ? path : undefined;
+  return existsSync(join(PSTACK, path)) || existsSync(join(OVERLAY, path)) ? path : undefined;
 }
 
 function has(files, path) {
   return files.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`));
 }
+
+const overlaps = [];
 
 function render() {
   // Skills read the adapter, the guide, and the README at runtime, so Claude Code never fetches them.
@@ -125,6 +138,13 @@ function render() {
     join(PSTACK, "README.md"),
   ];
   const files = new Map(copies.map((path) => [relative(PSTACK, path), file(path)]));
+  files.set("LICENSE", file(join(PSTACK, "LICENSE")));
+  for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
+  for (const path of walk(OVERLAY)) {
+    const at = relative(OVERLAY, path);
+    if (files.has(at)) overlaps.push(`harness/pstack-overlay/${TREE}/${at} clashes with pstack/${at}`);
+    else files.set(at, file(path));
+  }
   const line =
     `In Claude Code, read [the Claude Code adapter](../../${ADAPTER}) once per session before you follow this skill. ` +
     "It maps the Cursor names in pstack skills to Claude Code.";
@@ -133,8 +153,6 @@ function render() {
     const text = files.get(path).bytes.toString("utf8");
     if (wrap) files.get(path).bytes = Buffer.from(text.replace(/^(# .*)\n+/m, `$1\n\n${line}\n\n`));
   }
-  files.set("LICENSE", file(join(PSTACK, "LICENSE")));
-  for (const manifest of MANIFESTS) files.set(manifest, file(join(PSTACK, "plugin.json")));
   for (const [path, entry] of files) {
     if (!path.endsWith(".md")) continue;
     const text = entry.bytes.toString("utf8").replace(LINK, (link, href) => {
@@ -151,6 +169,8 @@ function render() {
 // Claude Code installs only the tree, so a relative link that works from pstack/ has to work inside the tree too.
 // Links to pstack files that the tree leaves out already point at GitHub, so a failure here is a link that leaves pstack/.
 const files = render();
+for (const clash of overlaps) console.log(`FAIL ${clash}`);
+if (overlaps.length > 0) process.exit(1);
 const rendered = new Map([["README.md", { bytes: Buffer.from(README), executable: false }]]);
 const dangling = [];
 for (const [path, entry] of files) {
