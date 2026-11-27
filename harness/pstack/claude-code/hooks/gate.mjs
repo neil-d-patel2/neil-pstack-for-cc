@@ -29,7 +29,7 @@ export function stopView(trace) {
   };
 }
 
-const TRAIL_PLAYBOOKS = ["autonomous-run", "orchestrate", "hillclimb", "multi-phase-plan"];
+const TRAIL_PLAYBOOKS = ["autonomous-run", "hillclimb", "multi-phase-plan"];
 
 const LONG_DASH = String.fromCharCode(0x2014);
 // Characters shown on each side of the first long dash, so the finding names the line without quoting a paragraph.

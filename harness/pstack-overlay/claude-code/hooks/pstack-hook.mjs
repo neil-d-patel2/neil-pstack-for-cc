@@ -154,7 +154,7 @@ Poteto mode is live in this session. Before the next reply:
 
 - Name each principle that shaped a decision and the choice it changed. Read \`${skills}/principle-<slug>/SKILL.md\` in full before citing it.
 - A trigger that names a skill (the **how** skill, \`/architect\`, \`interrogate\`, \`swarm\`) means read that skill's \`SKILL.md\` in full and carry it out. Skimming it does not satisfy the trigger. Choosing not to run it is a \`skip: <reason>\` line in the step list.
-- Open a task list with TaskCreate (a deferred tool, loaded through ToolSearch) whose first items are the matched playbook's steps, verbatim, each with its state. Where no task tool exists, carry them as a verbatim list in the reply.
+- Open a task list with TaskCreate (a deferred tool, loaded through ToolSearch), or with TodoWrite when the session has no TaskCreate, whose first items are the matched playbook's steps, verbatim, each with its state. Where no task tool exists, carry them as a verbatim list in the reply.
 ${entry !== null && STEP_AWAY.test(entry) ? STEP_AWAY_REMINDER : ""}
 Rules most often missed:
 ${mostMissed(skills)}
@@ -176,7 +176,6 @@ function sessionContext(transcript, standing, deps) {
 
 pstack skills directory (\`<skills>\` below): \`${deps.skills}\`
 Transcript directory for this workspace: \`${transcripts}\` (one \`<session-id>.jsonl\` per chat, subagents under \`<session-id>/subagents/\`).
-Orchestrate store root: \`~/.claude/orchestrate/\`. A program keeps its store at \`<root>/<project-slug>\` and passes it as \`orch --store\`.
 
 ## Resolving pstack skills
 
