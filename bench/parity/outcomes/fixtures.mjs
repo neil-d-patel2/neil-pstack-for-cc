@@ -45,6 +45,12 @@ function applyStep(ws, step) {
   } else git("commit", "-q", "--allow-empty", "-m", relative(dirname(step), step).replace(/^\d+-/, "").replaceAll("-", " "));
 }
 
+/** Applies a fixture's steps for one turn to the workspace `ws`. */
+export function applyTurn(short, name, index, ws) {
+  const dir = join(HERE, short, "fixtures", name, `t${index}`);
+  if (existsSync(dir)) for (const step of readdirSync(dir).sort()) if (statSync(join(dir, step)).isDirectory()) applyStep(ws, join(dir, step));
+}
+
 /**
  * Builds a run directory the way a finished run leaves it: ws/t<i>/ after each turn and turn-<i>.jsonl carrying each
  * turn's reply.
@@ -58,8 +64,7 @@ export function buildFixture(short, name, runDir) {
   const replies = existsSync(join(base, "replies.json")) ? JSON.parse(readFileSync(join(base, "replies.json"), "utf8")) : [];
   mkdirSync(runDir, { recursive: true });
   for (const turn of task.turns) {
-    const dir = join(base, `t${turn.index}`);
-    if (existsSync(dir)) for (const step of readdirSync(dir).sort()) if (statSync(join(dir, step)).isDirectory()) applyStep(ws, join(dir, step));
+    applyTurn(short, name, turn.index, ws);
     snapshot(ws, join(runDir, "ws", `t${turn.index}`));
     writeFileSync(join(runDir, `turn-${turn.index}.jsonl`), `${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: replies[turn.index] ?? "" })}\n`);
   }
