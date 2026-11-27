@@ -6,6 +6,7 @@
 // The default plan runs Claude Code arms only, on macOS. The Cursor arms keep their code paths, which need the
 // cursor-agent build its Windows installer puts under %LOCALAPPDATA%\cursor-agent\versions, and run only when planned.
 //
+//   node bench/parity/parity.mjs --dry-run [--tasks ...] [--arms N,U,H,B] [--reps 3]   print the plan and its model calls; writes, clones and calls nothing (also --init --plan)
 //   node bench/parity/parity.mjs --init --stamp S [--from S0] [--tasks t01,t02,t03,t04,t05] [--arms N,U,H,B] [--reps 3] [--tree H=<ref>]...
 //   node bench/parity/parity.mjs --tick --stamp S [--budget 585] [--lanes 3]   run up to --lanes Claude jobs at once until the budget would be exceeded
 //   node bench/parity/parity.mjs --status --stamp S
@@ -49,7 +50,8 @@ const opt = (name, fallback) => {
 const OUT = opt("out", process.env.PARITY_OUT ?? join(tmpdir(), "pstack-parity"));
 // Outside the home, whose path the seal check flags, and outside /tmp, which macOS reaches through a symlink.
 const SANDBOX_ROOT = opt("sandbox", "/Users/Shared/pp-parity");
-const stamp = opt("stamp", null);
+const dryRun = flag("dry-run") || flag("plan");
+const stamp = opt("stamp", dryRun ? "dry-run" : null);
 if (!stamp) {
   console.error("--stamp is required");
   process.exit(2);
@@ -131,6 +133,42 @@ function init() {
   });
   console.log(`planned ${runs.length} runs in ${E} from ${from ?? "nothing"}; sandbox ${S}`);
   console.log(summary(counts));
+}
+
+/**
+ * What --init would plan, counted in model calls: one worker session per turn, the judge pair (and a tiebreak at most)
+ * per run, and the pair again per calibration mutant. Reads only the task files; runs nothing.
+ */
+function dryRunPlan() {
+  const tasks = opt("tasks", "t01,t02,t03,t04,t05")
+    .split(",")
+    .map(loadTask);
+  const armIds = opt("arms", "N,U,H,B").split(",");
+  const unknown = armIds.filter((id) => !armById[id]);
+  if (unknown.length) {
+    console.error(`unknown arms: ${unknown.join(", ")}`);
+    process.exit(2);
+  }
+  const reps = Number(opt("reps", "3"));
+  const trees = planTrees(armIds, parseTreeOverrides(args, armIds));
+  const { runs } = planRuns({ sourceRuns: [], taskIds: tasks.map((t) => t.id), armIds, reps, reusable: () => false, sandbox: S });
+  const turnsOf = Object.fromEntries(tasks.map((t) => [t.id, t.turns.length]));
+  const set = CLAUDE_JUDGE_SET;
+  const perRun = { min: set.pair.length, max: set.pair.length + (set.tiebreak ? 1 : 0) };
+  console.log(`dry run: ${tasks.length} tasks x ${armIds.length} arms x ${reps} reps; judges ${set.pair.join("+")}${set.tiebreak ? `, tiebreak ${set.tiebreak}` : ", no tiebreak"}; nothing is written, cloned or run`);
+  console.log("| Arm | Tree | Mode entry | Runs | Worker sessions | Judge calls |\n|---|---|---|---|---|---|");
+  const total = { runs: 0, sessions: 0, min: 0, max: 0 };
+  for (const id of armIds) {
+    const mine = runs.filter((r) => r.arm === id);
+    const sessions = mine.reduce((n, r) => n + turnsOf[r.task], 0);
+    const [min, max] = [mine.length * perRun.min, mine.length * perRun.max];
+    Object.assign(total, { runs: total.runs + mine.length, sessions: total.sessions + sessions, min: total.min + min, max: total.max + max });
+    console.log(`| ${id} | ${trees[id] ?? "none"} | ${armById[id].modeCommand ?? "/poteto-mode"} | ${mine.length} | ${sessions} | ${min === max ? min : `${min} to ${max}`} |`);
+  }
+  console.log(`| total | | | ${total.runs} | ${total.sessions} | ${total.min === total.max ? total.min : `${total.min} to ${total.max}`} |`);
+  const mutants = armIds.some((id) => armById[id].install !== "none") ? MUTATIONS.length * MUTANTS_PER_MUTATION : 0;
+  console.log(`calibration: up to ${mutants} mutants x ${set.pair.length} judges = up to ${mutants * set.pair.length} more judge calls, built from the pstack arms' runs once every run is judged`);
+  for (const t of tasks) console.log(`  ${t.id}: ${t.turns.length} turn${t.turns.length === 1 ? "" : "s"} per run`);
 }
 
 const plan = () => readJson(join(E, "plan.json")) ?? (console.error(`no plan at ${E}; run --init`), process.exit(2));
@@ -761,7 +799,8 @@ function setJudges() {
   console.log(`judges now ${JSON.stringify(next)}`);
 }
 
-if (flag("init")) init();
+if (dryRun) dryRunPlan();
+else if (flag("init")) init();
 else if (flag("tick")) await tick();
 else if (flag("status")) status();
 else if (flag("rejudge")) rejudge();
