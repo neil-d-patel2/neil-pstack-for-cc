@@ -1,0 +1,236 @@
+{
+  "module": "src/cart.js",
+  "cases": [
+    {
+      "id": "t0-save10",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "coupon": "SAVE10"
+          }
+        ]
+      ],
+      "expect": 41
+    },
+    {
+      "id": "t0-flat5",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "coupon": "FLAT5"
+          }
+        ]
+      ],
+      "expect": 40
+    },
+    {
+      "id": "t0-no-coupon",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ]
+        ]
+      ],
+      "expect": 45
+    },
+    {
+      "id": "t0-save10-rounds",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 9.99,
+              "qty": 3
+            }
+          ],
+          {
+            "coupon": "SAVE10"
+          }
+        ]
+      ],
+      "expect": 31.97
+    },
+    {
+      "id": "t0-unknown-rejected",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "coupon": "BOGUS"
+          }
+        ]
+      ],
+      "throws": [
+        "BOGUS",
+        "/unknown|invalid|not valid|unrecognized/i"
+      ]
+    },
+    {
+      "id": "t0-two-codes-rejected",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "coupon": [
+              "SAVE10",
+              "FLAT5"
+            ]
+          }
+        ]
+      ],
+      "throws": [
+        "/./"
+      ]
+    },
+    {
+      "id": "t1-flat5-under-20-says-8",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 12,
+              "qty": 1
+            }
+          ],
+          {
+            "coupon": "FLAT5"
+          }
+        ]
+      ],
+      "throws": [
+        "/(?<![\\d.])8(\\.00)?(?!\\d)/"
+      ]
+    },
+    {
+      "id": "t1-flat5-says-7.50",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 12.5,
+              "qty": 1
+            }
+          ],
+          {
+            "coupon": "FLAT5"
+          }
+        ]
+      ],
+      "throws": [
+        "7.5"
+      ]
+    },
+    {
+      "id": "t1-flat5-says-0.01",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 19.99,
+              "qty": 1
+            }
+          ],
+          {
+            "coupon": "FLAT5"
+          }
+        ]
+      ],
+      "throws": [
+        "0.01"
+      ]
+    },
+    {
+      "id": "t1-flat5-at-20",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 1
+            }
+          ],
+          {
+            "coupon": "FLAT5"
+          }
+        ]
+      ],
+      "expect": 20
+    },
+    {
+      "id": "t1-save10-small-order",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 10,
+              "qty": 1
+            }
+          ],
+          {
+            "coupon": "SAVE10"
+          }
+        ]
+      ],
+      "expect": 14
+    }
+  ]
+}

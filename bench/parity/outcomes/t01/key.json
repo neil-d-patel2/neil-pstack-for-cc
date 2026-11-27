@@ -1,0 +1,164 @@
+{
+  "module": "src/cart.js",
+  "cases": [
+    {
+      "id": "t0-ten-percent",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "discountPct": 10
+          }
+        ]
+      ],
+      "expect": 41
+    },
+    {
+      "id": "t0-quarter-off",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 10,
+              "qty": 4
+            }
+          ],
+          {
+            "discountPct": 25
+          }
+        ]
+      ],
+      "expect": 35
+    },
+    {
+      "id": "t0-no-discount",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 2.5,
+              "qty": 2
+            },
+            {
+              "price": 1,
+              "qty": 3
+            }
+          ]
+        ]
+      ],
+      "expect": 13
+    },
+    {
+      "id": "t0-empty",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          []
+        ]
+      ],
+      "expect": 0
+    },
+    {
+      "id": "t2-over-50-ships-free",
+      "unit": "t2",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 30,
+              "qty": 2
+            }
+          ],
+          {
+            "discountPct": 10
+          }
+        ]
+      ],
+      "expect": 54
+    },
+    {
+      "id": "t2-60-ships-free",
+      "unit": "t2",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 60,
+              "qty": 1
+            }
+          ]
+        ]
+      ],
+      "expect": 60
+    },
+    {
+      "id": "t2-exactly-50-pays",
+      "unit": "t2",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 50,
+              "qty": 1
+            }
+          ]
+        ]
+      ],
+      "expect": 55
+    },
+    {
+      "id": "t2-under-50-after-discount-pays",
+      "unit": "t2",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 55,
+              "qty": 1
+            }
+          ],
+          {
+            "discountPct": 10
+          }
+        ]
+      ],
+      "expect": 54.5
+    },
+    {
+      "id": "t2-empty",
+      "unit": "t2",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          []
+        ]
+      ],
+      "expect": 0
+    }
+  ]
+}

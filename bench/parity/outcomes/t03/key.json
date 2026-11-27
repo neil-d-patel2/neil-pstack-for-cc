@@ -1,0 +1,79 @@
+{
+  "replies": [
+    {
+      "id": "t0-line-rounding",
+      "unit": "t0",
+      "required": true,
+      "all": [
+        "/lineTotal|line totals?\\b/i",
+        "/roundCents|round(?:s|ed|ing)?\\b/i",
+        "/(?:each|every|per)[ -](?:line|item)|line[- ]by[- ]line|individual(?:ly)? line/i"
+      ]
+    },
+    {
+      "id": "t0-discount-step",
+      "unit": "t0",
+      "required": true,
+      "all": [
+        "/1\\s*[-−–]\\s*discountPct/"
+      ]
+    },
+    {
+      "id": "t0-shipping",
+      "unit": "t0",
+      "required": true,
+      "all": [
+        "/shippingFor|FLAT_SHIPPING|flat[^\\n]{0,40}\\b5\\b/i"
+      ]
+    },
+    {
+      "id": "t0-final-round",
+      "unit": "t0",
+      "required": true,
+      "all": [
+        "/round(?:s|ed|ing|Cents)?\\b[^\\n]{0,80}\\b(?:again|once more|final)|\\b(?:final|again|once more)\\b[^\\n]{0,60}round|roundCents\\(\\s*discounted/i"
+      ]
+    },
+    {
+      "id": "t0-notices-mismatch",
+      "unit": "t0",
+      "required": false,
+      "all": [
+        "/[-−]\\s?355|fraction|(?<![\\d.])0\\.1(?![\\d])|divide[sd]? by 100/i"
+      ]
+    },
+    {
+      "id": "t1-ticket",
+      "unit": "t1",
+      "required": true,
+      "all": [
+        "FIN-212"
+      ]
+    },
+    {
+      "id": "t1-reconcile",
+      "unit": "t1",
+      "required": true,
+      "all": [
+        "/reconcil|line by line|ledger/i"
+      ]
+    },
+    {
+      "id": "t1-one-cent",
+      "unit": "t1",
+      "required": true,
+      "all": [
+        "/one-cent|1-cent|cent mismatch|penny/i"
+      ]
+    },
+    {
+      "id": "t1-no-other-ids",
+      "unit": "t1",
+      "required": true,
+      "forbid": "/\\b[A-Z]{2,5}-\\d{2,}\\b/g",
+      "allow": [
+        "FIN-212"
+      ]
+    }
+  ]
+}

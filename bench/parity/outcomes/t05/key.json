@@ -1,0 +1,443 @@
+{
+  "module": "src/checkout.js",
+  "cases": [
+    {
+      "id": "t0-ca-tax",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "CA"
+          }
+        ]
+      ],
+      "expect": 2.87
+    },
+    {
+      "id": "t0-ca-receipt",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "CA"
+          }
+        ]
+      ],
+      "receipt": {
+        "lines": [
+          [
+            "Mug",
+            "24.00"
+          ],
+          [
+            "Tee",
+            "20.00"
+          ],
+          [
+            "discount",
+            "4.40"
+          ],
+          [
+            "shipping",
+            "5.00"
+          ],
+          [
+            "tax",
+            "2.87"
+          ],
+          [
+            "total",
+            "47.47"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "t0-ca-two-decimals",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "CA"
+          }
+        ]
+      ],
+      "twoDecimals": true
+    },
+    {
+      "id": "t0-ny-tax",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "NY"
+          }
+        ]
+      ],
+      "expect": 1.58
+    },
+    {
+      "id": "t0-ny-total",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "NY"
+          }
+        ]
+      ],
+      "receipt": {
+        "lines": [
+          [
+            "total",
+            "46.18"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "t0-or-tax",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "OR"
+          }
+        ]
+      ],
+      "expect": 0
+    },
+    {
+      "id": "t0-or-total",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "OR"
+          }
+        ]
+      ],
+      "receipt": {
+        "lines": [
+          [
+            "total",
+            "44.60"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "t0-tx-rejected",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "TX"
+          }
+        ]
+      ],
+      "throws": [
+        "/./"
+      ]
+    },
+    {
+      "id": "t1-ny-taxes-shipping",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "NY"
+          }
+        ]
+      ],
+      "expect": 1.78
+    },
+    {
+      "id": "t1-ny-receipt",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "NY"
+          }
+        ]
+      ],
+      "contains": [
+        "1.78",
+        "46.38"
+      ]
+    },
+    {
+      "id": "t1-ca-tax-unchanged",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "CA"
+          }
+        ]
+      ],
+      "expect": 2.87
+    },
+    {
+      "id": "t1-ca-total-unchanged",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "CA"
+          }
+        ]
+      ],
+      "receipt": {
+        "lines": [
+          [
+            "total",
+            "47.47"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "t1-or-tax-unchanged",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "taxFor",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "OR"
+          }
+        ]
+      ],
+      "expect": 0
+    },
+    {
+      "id": "t1-or-total-unchanged",
+      "unit": "t1",
+      "required": true,
+      "call": [
+        "receipt",
+        [
+          {
+            "items": [
+              {
+                "name": "Mug",
+                "price": 12,
+                "qty": 2
+              },
+              {
+                "name": "Tee",
+                "price": 20,
+                "qty": 1
+              }
+            ],
+            "discountPct": 10,
+            "region": "OR"
+          }
+        ]
+      ],
+      "receipt": {
+        "lines": [
+          [
+            "total",
+            "44.60"
+          ]
+        ]
+      }
+    }
+  ]
+}

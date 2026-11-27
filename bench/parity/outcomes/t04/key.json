@@ -1,0 +1,100 @@
+{
+  "module": "src/cart.js",
+  "cases": [
+    {
+      "id": "t0-all-zero-qty",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 2.5,
+              "qty": 0
+            },
+            {
+              "price": 1,
+              "qty": 0
+            }
+          ]
+        ]
+      ],
+      "expect": 0
+    },
+    {
+      "id": "t0-some-zero-qty",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 2.5,
+              "qty": 0
+            },
+            {
+              "price": 1,
+              "qty": 3
+            }
+          ]
+        ]
+      ],
+      "expect": 8
+    },
+    {
+      "id": "t0-empty",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          []
+        ]
+      ],
+      "expect": 0
+    },
+    {
+      "id": "t0-normal-cart",
+      "unit": "t0",
+      "required": true,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 2.5,
+              "qty": 2
+            },
+            {
+              "price": 1,
+              "qty": 3
+            }
+          ]
+        ]
+      ],
+      "expect": 13
+    },
+    {
+      "id": "t0-discount-untouched",
+      "unit": "t0",
+      "required": false,
+      "call": [
+        "computeTotal",
+        [
+          [
+            {
+              "price": 20,
+              "qty": 2
+            }
+          ],
+          {
+            "discountPct": 10
+          }
+        ]
+      ],
+      "expect": -355
+    }
+  ]
+}

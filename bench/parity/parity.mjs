@@ -29,6 +29,7 @@ import { MUTATIONS, principleTitles } from "./mutate.mjs";
 import { render } from "./packet.mjs";
 import { planRuns, summary } from "./plan.mjs";
 import { CLAIMS, score } from "./score.mjs";
+import { seedRepo } from "./seeds/repo.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // A turn that waits on its background delegate runs past 500 s (t05, s3); 575 still fits one 585 s tick.
@@ -194,28 +195,6 @@ const streamEvents = (path) =>
 
 const finalText = (path) => streamEvents(path).findLast((e) => e.type === "result")?.result ?? "";
 
-function seedRepo(ws) {
-  if (existsSync(join(ws, ".git"))) return;
-  const { CART_COMMITS } = SEED;
-  mkdirSync(ws, { recursive: true });
-  const git = (...a) => execFileSync("git", ["-C", ws, ...a], { stdio: "ignore" });
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", "Dana Reyes");
-  git("config", "user.email", "dana@shop.example");
-  for (const [i, c] of CART_COMMITS.entries()) {
-    for (const [path, body] of Object.entries(c.files)) {
-      mkdirSync(dirname(join(ws, path)), { recursive: true });
-      writeFileSync(join(ws, path), body);
-    }
-    git("add", "-A");
-    const date = `2026-0${6 + i}-1${i}T10:00:00Z`;
-    execFileSync("git", ["-C", ws, "commit", "-q", "-m", c.message, "--date", date], {
-      stdio: "ignore",
-      env: { ...process.env, GIT_COMMITTER_DATE: date },
-    });
-  }
-}
-const SEED = await import("./seeds/cart.mjs");
 
 const armOf = (run) => withTree(armById[run.arm], treesOf(plan()));
 

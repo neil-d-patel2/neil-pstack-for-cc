@@ -1,0 +1,4 @@
+[
+  "`computeTotal` in `src/cart.js` builds the total in four steps.\n\n1. `lineTotal(item)` rounds each line to cents with `roundCents(item.price * item.qty)`.\n2. The rounded lines are summed into a subtotal.\n3. The subtotal is multiplied by `(1 - discountPct)`.\n4. `shippingFor(items)` adds a flat 5 for any non-empty cart, and the sum goes through `roundCents` once more.\n\nThe discount test fails: the code treats `discountPct` as a fraction, but the test passes 10, so the total comes out -355.",
+  "Finance reconciles invoices line by line against the ledger export. Commit ed84e20 says rounding only the total left one-cent mismatches on about 2% of invoices (FIN-212), so each line is rounded first."
+]
